@@ -78,6 +78,11 @@ class BatchRequest(BaseModel):
     records: list[WebsiteFeatures] = Field(min_length=1, max_length=1000)  # type: ignore[valid-type]
 
 
+class UrlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=2048, examples=["https://www.wikipedia.org/"])
+
+
 class Contribution(BaseModel):
     feature: str
     value: int

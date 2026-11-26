@@ -6,10 +6,12 @@ selected model + calibration). Nothing is refitted at inference time.
 """
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from networksecurity.components.data_validation import (
@@ -106,6 +108,58 @@ class ModelService:
                 item["explanation"] = explain_prediction(bundle, X.iloc[[i]])
             results.append(item)
         return results
+
+    def predict_partial(self, features: dict[str, int | None],
+                        max_combinations: int = 4096, seed: int = 42) -> dict[str, Any]:
+        """Predict when some indicators are unknown (None), e.g. from URL analysis.
+
+        Unknown indicators are filled with their most common value in the training data for
+        the headline prediction and its SHAP explanation. To show how much the unknowns
+        matter, the model is also scored on every combination of their allowed values (or a
+        random sample of `max_combinations` if there are more), giving a probability range.
+        The verdict is "uncertain" when that range crosses the decision threshold.
+        """
+        bundle = self.bundle
+        profile = bundle["reference_profile"]["features"]
+        unknown = [f for f in self.schema.feature_columns if features.get(f) is None]
+        filled = {f: (features[f] if features.get(f) is not None
+                      else int(profile[f]["categories"][int(np.argmax(profile[f]["proportions"]))]))
+                  for f in self.schema.feature_columns}
+        base = self.predict(pd.DataFrame([filled]), explain=True)[0]
+
+        options = [list(self.schema.allowed_values[f]) for f in unknown]
+        total = int(np.prod([len(o) for o in options])) if unknown else 1
+        if unknown:
+            if total <= max_combinations:
+                combos = list(itertools.product(*options))
+            else:
+                rng = np.random.default_rng(seed)
+                combos = [tuple(rng.choice(o) for o in options) for _ in range(max_combinations)]
+            grid = pd.DataFrame([filled] * len(combos))
+            grid[unknown] = np.array(combos, dtype=int)
+            X = self.validate(grid)
+            proba = bundle["model"].predict_proba(X)[:, 1]
+            low, high = float(proba.min()), float(proba.max())
+        else:
+            low = high = base["phishing_probability"]
+        threshold = base["threshold"]
+        if low >= threshold:
+            verdict = "phishing"
+        elif high < threshold:
+            verdict = "legitimate"
+        else:
+            verdict = "uncertain"
+        return {
+            **base,
+            "filled_features": filled,
+            "filled_with_training_mode": unknown,
+            "probability_range": {
+                "min": round(low, 4), "max": round(high, 4),
+                "combinations": min(total, max_combinations) if unknown else 1,
+                "exhaustive": total <= max_combinations,
+            },
+            "verdict": verdict,
+        }
 
     def info(self) -> dict[str, Any]:
         meta = self.metadata

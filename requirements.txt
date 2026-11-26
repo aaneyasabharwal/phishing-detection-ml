@@ -29,6 +29,7 @@ pydantic==2.10.4
 # Dashboard
 streamlit==1.41.1
 requests==2.32.3
+tldextract==5.1.3        # domain parsing with the bundled Public Suffix List (URL analysis)
 
 # MongoDB is optional (DATA_SOURCE=mongo); kept installed so that mode works out of the box.
 pymongo==4.10.1

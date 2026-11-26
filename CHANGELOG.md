@@ -1,6 +1,19 @@
 # Changelog
 
-All work happens on the `feature/mlops-upgrade` branch. Each milestone is one local commit.
+All work happens on feature branches. Each milestone is one local commit.
+
+## URL analysis (experimental)
+
+- `networksecurity/url_analysis/`: computes the 30 indicators from a live URL (page HTML,
+  DNS, TLS certificate, RDAP registration data) with the published rules; each indicator is
+  reported as measured, adapted (with the reason) or unavailable.
+- `ModelService.predict_partial`: fills unavailable indicators with their most common
+  training value and scores every combination of their possible values; the verdict is
+  "uncertain" when the probability range crosses the threshold.
+- `POST /predict/url` and a "Check a URL (experimental)" tab on the Detect page.
+- Safety: only http/https on public addresses (checked again after every redirect),
+  2 MB / 10 s limits, no script execution; URL results are not written to the prediction log.
+- New dependency `tldextract` (offline Public Suffix List). 37 new tests (no network access).
 
 ## M7: Documentation, verification and final fixes
 

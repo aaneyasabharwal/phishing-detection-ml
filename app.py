@@ -3,9 +3,9 @@
 Start:  uvicorn app:app --host 0.0.0.0 --port 8000      (or: python app.py)
 Docs:   http://localhost:8000/docs
 
-The model takes the 30 phishing indicators of the UCI dataset (codes -1/0/1), not a
-raw URL: several indicators need WHOIS, traffic-rank or HTML analysis that a URL
-string alone does not provide.
+The model takes the 30 phishing indicators of the UCI dataset (codes -1/0/1).
+POST /predict/url (experimental) computes them from a live URL first: it fetches the
+page, DNS and registration data, and reports which indicators could not be measured.
 """
 from __future__ import annotations
 
@@ -37,10 +37,16 @@ from networksecurity.serving.schemas import (
     BatchRequest,
     BatchResponse,
     PredictionResponse,
+    UrlRequest,
     WebsiteFeatures,
 )
+from networksecurity.url_analysis import LiveNetwork, UnsafeURLError, UrlFeatureExtractor
 
 logger = get_logger("api")
+URL_NOTICE = ("Experimental: the indicators were computed from the live URL with the published "
+              "rules (some adapted to today's web). The training data contains no URLs, so this "
+              "path has not been validated; unmeasurable indicators are reflected in the "
+              "probability range.")
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_ROWS = 5000
 
@@ -63,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.service = ModelService(settings)
     app.state.prediction_log = PredictionLogger(settings.monitoring_dir)
+    app.state.url_extractor = UrlFeatureExtractor(LiveNetwork())
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -167,6 +174,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "table": table.to_html(classes="table", index=False),
             "model_version": results[0]["model_version"],
         })
+
+    @app.post("/predict/url", tags=["prediction"])
+    def predict_url(request: UrlRequest):
+        """EXPERIMENTAL. Fetch a URL, compute the 30 indicators from it, and predict.
+
+        Indicators that can no longer be measured (Alexa rank, PageRank, Google index,
+        inbound links, PhishTank reports, and page features if the page cannot be fetched)
+        are filled with their most common training value; `probability_range` shows the
+        predictions over all their possible values, and `verdict` is "uncertain" when that
+        range crosses the decision threshold. The dataset has no URLs, so this extractor
+        could not be validated against the training data.
+
+        Results are not written to the prediction log, because the filled-in values would
+        distort drift monitoring.
+        """
+        try:
+            analysis = app.state.url_extractor.analyse(request.url)
+        except UnsafeURLError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        result = service().predict_partial(analysis.features)
+        return {**analysis.as_dict(), "result": result, "notice": URL_NOTICE}
 
     # ------------------------------------------------------------ monitoring (read-only)
     @app.get("/monitoring/predictions/summary", tags=["monitoring"])

@@ -108,9 +108,15 @@ The raw label coding was verified from the data: `SSLfinal_State = 1` (trusted c
 correlates +0.715 with `Result`, which is only consistent with `Result = 1` meaning legitimate.
 
 **Input scope.** Several indicators require WHOIS records, traffic rankings (Alexa),
-Google PageRank or the page's HTML. The system therefore classifies a website *from its 30
-indicators*; it does not analyse a raw URL on its own. Building URL-only detection would need
-a separate, validated feature-extraction pipeline.
+Google PageRank or the page's HTML, and the dataset contains only the indicator codes, never
+the URLs. The model therefore classifies a website *from its 30 indicators*. An experimental
+URL mode (Section 15) computes the indicators from a live URL; because there are no URLs in
+the data, that extractor cannot be validated against the training set.
+
+The value frequencies also show that the published rules were not always applied the way
+their descriptions suggest: 88% of unique rows have `Prefix_Suffix = −1` ('-' in the domain)
+and 43% have `having_IP_Address = −1`, far more than real websites. Indicators computed today
+from the written rules may therefore not mean exactly what the model learned.
 
 ## 7. Exploratory data analysis
 
@@ -331,6 +337,23 @@ the direction of a contribution. SHAP describes what the model learned, not caus
   colour-vision deficiency. Screenshots: `docs/screenshots/`.
 * **Prediction log**: time, random request id, model version, the 30 codes, prediction and
   probability. No IP addresses, URLs or other personal data.
+* **Experimental URL mode** (`networksecurity/url_analysis/`, `POST /predict/url`, dashboard
+  "Check a URL"): fetches the page (text only, at most 2 MB, no scripts run), resolves DNS,
+  checks the TLS certificate and reads the domain's RDAP registration record, then applies
+  the published rule for each indicator. Every indicator is reported as *measured*,
+  *adapted* (the original rule needs something that no longer holds, e.g. certificates older
+  than one year or a port scan; the evidence text explains the change) or *unavailable*.
+  Five indicators cannot be measured any more (Alexa rank, PageRank, Google index, inbound
+  links, PhishTank reports), and page indicators are unavailable if the page cannot be
+  fetched. Unavailable indicators are filled with their most common training value for the
+  headline probability, and the model is also scored on every combination of their possible
+  values; the verdict is *uncertain* when that range crosses the threshold. Only http/https
+  URLs on public addresses are fetched (private, loopback and link-local addresses are
+  refused, including after redirects), and URL results are not written to the prediction
+  log because filled-in values would distort drift monitoring. On live legitimate sites
+  (wikipedia.org, github.com, thapar.edu) 23-25 indicators were measured and all three were
+  rated legitimate (probability ≤ 2.4% across the range); this is a sanity check, not an
+  accuracy estimate.
 
 ## 16. MLOps implementation
 
@@ -369,9 +392,11 @@ the direction of a contribution. SHAP describes what the model learned, not caus
 
 ## 18. Limitations
 
-1. **Input scope:** the model needs the 30 engineered indicators; it cannot score a raw URL.
-   Some indicators depend on services that have changed or closed (Alexa traffic rank was
-   retired in 2022; Google PageRank is no longer public).
+1. **Input scope:** the model was trained on the 30 engineered indicators. The experimental
+   URL mode measures most of them from a live URL, but it cannot be validated against the
+   training data (which has no URLs), five indicators can no longer be measured (Alexa
+   traffic rank was retired in 2022; Google PageRank is no longer public), and the dataset's
+   value frequencies suggest its rules were not always applied as described.
 2. **Dataset age and size:** the data dates from the early 2010s, and only 5,721 unique
    websites remain after cleaning. Phishing techniques have changed since (for example, most
    phishing sites now use HTTPS), so performance on today's web is unknown.

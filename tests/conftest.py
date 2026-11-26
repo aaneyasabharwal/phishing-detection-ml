@@ -125,9 +125,9 @@ def sample_df(raw_df) -> pd.DataFrame:
 # Every test file belongs to exactly one CI stage (see .github/workflows/ci.yml).
 _STAGES = {
     "unit": {"test_dataset", "test_validation", "test_data_pipeline", "test_drift", "test_ingestion",
-             "test_model_store", "test_repository_hygiene"},
+             "test_model_store", "test_repository_hygiene", "test_url_features"},
     "integration": {"test_model_training", "test_explainability", "test_retraining"},
-    "api": {"test_api"},
+    "api": {"test_api", "test_url_api"},
     "dashboard": {"test_dashboard"},
 }
 

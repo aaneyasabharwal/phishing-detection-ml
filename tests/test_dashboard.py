@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
 from conftest import REPO_ROOT
+from networksecurity.url_analysis import UrlFeatureExtractor
+from url_fakes import legit_network
 
 DASHBOARD = REPO_ROOT / "dashboard"
 
@@ -32,7 +34,9 @@ def dashboard_env(trained_env, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(DASHBOARD))
     sys.modules.pop("common", None)  # re-read settings from the environment
 
-    client = TestClient(create_app(settings))
+    app = create_app(settings)
+    app.state.url_extractor = UrlFeatureExtractor(legit_network("https://www.example.com/"))
+    client = TestClient(app)
     client.__enter__()
 
     def fake_request(method, url, timeout=None, **kwargs):
@@ -61,13 +65,24 @@ def test_home_page(dashboard_env):
 
 def test_detect_page_predicts_and_explains(dashboard_env):
     at = _run("pages/1_Detect.py")
-    at.button[1].click().run()          # "Phishing example"
+    next(b for b in at.button if b.label == "Phishing example").click().run()
     submit = next(b for b in at.button if b.label == "Analyse website")
     submit.click().run()
     assert not at.exception
     verdict = " ".join(m.value for m in at.markdown)
     assert "Likely" in verdict and "Calibrated probability of phishing" in verdict
     assert "Top signs of phishing" in verdict
+
+
+def test_detect_page_analyses_a_url(dashboard_env):
+    at = _run("pages/1_Detect.py")
+    at.text_input[0].set_value("https://www.example.com/")
+    next(b for b in at.button if b.label == "Analyse URL").click().run()
+    assert not at.exception
+    text = " ".join(m.value for m in at.markdown)
+    assert "25 of 30 indicators measured" in text and "Experimental" in text
+    table = next(d.value for d in at.dataframe if "evidence" in d.value.columns)
+    assert len(table) == 30 and (table["value"] == "unknown").sum() == 5
 
 
 def test_performance_page(dashboard_env):

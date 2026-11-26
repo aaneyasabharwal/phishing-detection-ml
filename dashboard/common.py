@@ -46,6 +46,7 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 .verdict {border-radius:14px; padding:1.1rem 1.3rem; border:1px solid; margin-bottom:.6rem;}
 .verdict.phishing {background:rgba(230,103,103,.10); border-color:#e66767;}
 .verdict.legitimate {background:rgba(57,135,229,.10); border-color:#3987e5;}
+.verdict.uncertain {background:rgba(237,161,0,.10); border-color:#eda100;}
 .verdict .title {font-size:1.45rem; font-weight:700;}
 .verdict .detail {color:#c3cede; font-size:.92rem;}
 .badge {display:inline-block; padding:.1rem .55rem; border-radius:999px; font-size:.78rem; font-weight:600;
@@ -199,7 +200,9 @@ def contribution_chart(contributions: list[dict[str, Any]], units: str, top_n: i
     ).properties(height=max(220, 26 * len(df)))
 
 
-def probability_bar(probability: float, threshold: float):
+def probability_bar(probability: float, threshold: float,
+                    low: float | None = None, high: float | None = None):
+    """Probability bar with the decision threshold; optionally a band for an uncertainty range."""
     df = pd.DataFrame({"part": ["phishing"], "p": [probability]})
     base = alt.Chart(pd.DataFrame({"x": [0], "x2": [1]})).mark_bar(color="#1e2c44", height=18).encode(
         x=alt.X("x:Q", scale=alt.Scale(domain=[0, 1]),
@@ -211,4 +214,12 @@ def probability_bar(probability: float, threshold: float):
     rule = alt.Chart(pd.DataFrame({"t": [threshold]})).mark_rule(color=INK, strokeWidth=2,
                                                                    strokeDash=[4, 3]).encode(
         x="t:Q", tooltip=[alt.Tooltip("t:Q", title="decision threshold")])
-    return (base + fill + rule).properties(height=48)
+    layers = base + fill + rule
+    if low is not None and high is not None and high > low:
+        band = alt.Chart(pd.DataFrame({"lo": [low], "hi": [high]})).mark_rule(
+            color="#eda100", strokeWidth=6, opacity=0.9).encode(
+            x="lo:Q", x2="hi:Q",
+            tooltip=[alt.Tooltip("lo:Q", format=".1%", title="lowest"),
+                     alt.Tooltip("hi:Q", format=".1%", title="highest")])
+        layers = layers + band
+    return layers.properties(height=48)

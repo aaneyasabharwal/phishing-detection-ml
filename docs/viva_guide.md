@@ -239,8 +239,12 @@ allowed codes, missing or extra fields are rejected, and invalid requests get HT
 the field. CSV uploads get every problem listed (missing, unexpected, invalid columns).
 
 **32. Can the system take a URL as input?**
-No, and I do not claim it can. Several indicators need WHOIS, traffic rank or the page's HTML.
-URL-based detection would need its own validated extraction pipeline.
+Yes, in an experimental mode. It fetches the page, DNS, TLS certificate and RDAP registration
+record and applies the published rule for each indicator; about 25 of 30 can be measured.
+Five (Alexa rank, PageRank, Google index, inbound links, PhishTank) no longer have a source, so
+the model is scored on every combination of their values and the verdict is "uncertain" if the
+range crosses the threshold. I do not claim an accuracy for URL mode: the dataset has no URLs,
+so the extractor cannot be validated against the training data.
 
 **33. What does MLflow store?**
 One parent run per training with a nested run per algorithm (best hyperparameters, CV
@@ -312,7 +316,7 @@ pages.
 ### Critical thinking
 
 **45. What are the main limitations?**
-The model needs engineered indicators, not URLs; the dataset is from the early 2010s and some
+The model was trained on engineered indicators; URL mode is unvalidated; the dataset is from the early 2010s and some
 indicator sources no longer exist (Alexa rank, public PageRank); only 5,721 unique rows;
 drift monitoring cannot see accuracy without labels; RF and GB are statistically tied.
 

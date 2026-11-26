@@ -38,9 +38,12 @@ calibrated on the validation split, and evaluated once on the test split. Full r
 - **Delivery:** Docker image, docker compose, GitHub Actions CI with a container smoke test,
   optional manual AWS deployment.
 
-> **Input scope.** The model needs the 30 indicator values of the UCI dataset, several of which
-> come from WHOIS, traffic rankings and the page's HTML. It does **not** analyse a raw URL on
-> its own.
+> **Input scope.** The model was trained on the 30 indicator values of the UCI dataset. The
+> experimental URL mode (`POST /predict/url`, dashboard "Check a URL") computes 24-25 of them
+> from a live URL (page HTML, DNS, TLS certificate, RDAP registration data) and reports a
+> probability *range* over the ones that can no longer be measured (Alexa rank, PageRank, Google
+> index, inbound links, PhishTank). The dataset contains no URLs, so the URL mode could not be
+> validated against the training data; treat its results as indicative.
 
 ## Architecture
 
@@ -133,6 +136,7 @@ Interactive docs: http://localhost:8000/docs
 | `POST /predict` | One website (30 fields) → label, calibrated probability, SHAP explanation |
 | `POST /predict/batch` | Up to 1,000 websites |
 | `POST /predict/file` | CSV upload → HTML table or JSON |
+| `POST /predict/url` | Experimental: measure the indicators from a live URL, then predict with a probability range |
 | `GET /model/info`, `GET /model/schema` | Served model and its metrics; indicator definitions |
 | `GET /health`, `GET /ready` | Liveness; readiness (503 until a model is loaded) |
 | `GET /monitoring/drift/latest`, `GET /monitoring/predictions/summary` | Monitoring |
