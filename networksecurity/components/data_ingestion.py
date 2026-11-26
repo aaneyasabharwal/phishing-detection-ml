@@ -1,125 +1,84 @@
-from networksecurity.exception.exception import NetworkSecurityException
-from networksecurity.logging.logger import logging
+"""Load the raw dataset from the configured source.
 
+DATA_SOURCE=csv   (default) read the versioned CSV file in Network_Data/.
+DATA_SOURCE=mongo read the collection loaded by push_data.py (needs MONGO_DB_URL).
 
-## configuration of the Data Ingestion Config
+The raw data is returned unchanged; cleaning happens in data_quality.py.
+"""
+from __future__ import annotations
 
-from networksecurity.entity.config_entity import DataIngestionConfig
-from networksecurity.entity.artifact_entity import DataIngestionArtifact
+import hashlib
 import os
 import sys
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pymongo
-from typing import List
-from sklearn.model_selection import train_test_split
-from dotenv import load_dotenv
-load_dotenv()
+
+from networksecurity.config import Settings
+from networksecurity.constant.training_pipeline import (
+    DATA_INGESTION_COLLECTION_NAME,
+    DATA_INGESTION_DATABASE_NAME,
+)
+from networksecurity.exception.exception import NetworkSecurityException
+from networksecurity.logging.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of a file with line endings normalised (same on Windows and Linux)."""
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def dataframe_sha256(df: pd.DataFrame) -> str:
+    """Content fingerprint of a DataFrame (used to record exactly which data trained a model)."""
+    hashed = pd.util.hash_pandas_object(df, index=False).to_numpy()
+    header = ",".join(map(str, df.columns)).encode()
+    return hashlib.sha256(header + hashed.tobytes()).hexdigest()
+
+
+def _na_strings_to_nan(df: pd.DataFrame) -> pd.DataFrame:
+    """Some exports store missing values as the text 'na'; turn them into NaN."""
+    with pd.option_context("future.no_silent_downcasting", True):
+        return df.replace({"na": np.nan}).infer_objects()
+
 
 class DataIngestion:
-    def __init__(self,data_ingestion_config:DataIngestionConfig):
-        try:
-            self.data_ingestion_config=data_ingestion_config
-        except Exception as e:
-            raise NetworkSecurityException(e,sys)
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or Settings.from_env()
 
     def export_csv_as_dataframe(self) -> pd.DataFrame:
-        """
-        Read data from the local CSV file (default data source).
-        """
         try:
-            df = pd.read_csv(self.data_ingestion_config.data_file_path)
-            df.replace({"na": np.nan}, inplace=True)
-            return df
+            df = pd.read_csv(self.settings.data_file_path)
+            return _na_strings_to_nan(df)
         except Exception as e:
             raise NetworkSecurityException(e, sys) from e
 
-    def export_collection_as_dataframe(self):
-        """
-        Read data from mongodb (optional data source, DATA_SOURCE=mongo).
-        """
+    def export_collection_as_dataframe(self) -> pd.DataFrame:
         try:
             mongo_db_url = os.getenv("MONGO_DB_URL")
             if not mongo_db_url:
                 raise ValueError("DATA_SOURCE is 'mongo' but MONGO_DB_URL is not set")
-            database_name=self.data_ingestion_config.database_name
-            collection_name=self.data_ingestion_config.collection_name
-            self.mongo_client=pymongo.MongoClient(mongo_db_url)
-            collection=self.mongo_client[database_name][collection_name]
-
-            df=pd.DataFrame(list(collection.find()))
-            if "_id" in df.columns.to_list():
-                df=df.drop(columns=["_id"],axis=1)
-
-            df.replace({"na":np.nan},inplace=True)
-            return df
+            client = pymongo.MongoClient(mongo_db_url)
+            collection = client[DATA_INGESTION_DATABASE_NAME][DATA_INGESTION_COLLECTION_NAME]
+            df = pd.DataFrame(list(collection.find()))
+            if "_id" in df.columns:
+                df = df.drop(columns=["_id"])
+            return _na_strings_to_nan(df)
         except Exception as e:
             raise NetworkSecurityException(e, sys) from e
 
     def load_dataframe(self) -> pd.DataFrame:
-        """
-        Load the raw dataset from the configured source: 'csv' (default) or 'mongo'.
-        """
-        data_source = self.data_ingestion_config.data_source
-        if data_source == "csv":
-            return self.export_csv_as_dataframe()
-        if data_source == "mongo":
-            return self.export_collection_as_dataframe()
-        raise NetworkSecurityException(
-            ValueError(f"Unknown DATA_SOURCE '{data_source}'. Use 'csv' or 'mongo'."), sys
-        )
-        
-    def export_data_into_feature_store(self,dataframe: pd.DataFrame):
-        try:
-            feature_store_file_path=self.data_ingestion_config.feature_store_file_path
-            #creating folder
-            dir_path = os.path.dirname(feature_store_file_path)
-            os.makedirs(dir_path,exist_ok=True)
-            dataframe.to_csv(feature_store_file_path,index=False,header=True)
-            return dataframe
-            
-        except Exception as e:
-            raise NetworkSecurityException(e,sys)
-        
-    def split_data_as_train_test(self,dataframe: pd.DataFrame):
-        try:
-            train_set, test_set = train_test_split(
-                dataframe, test_size=self.data_ingestion_config.train_test_split_ratio
+        source = self.settings.data_source
+        if source == "csv":
+            df = self.export_csv_as_dataframe()
+        elif source == "mongo":
+            df = self.export_collection_as_dataframe()
+        else:
+            raise NetworkSecurityException(
+                ValueError(f"Unknown DATA_SOURCE '{source}'. Use 'csv' or 'mongo'."), sys
             )
-            logging.info("Performed train test split on the dataframe")
-
-            logging.info(
-                "Exited split_data_as_train_test method of Data_Ingestion class"
-            )
-            
-            dir_path = os.path.dirname(self.data_ingestion_config.training_file_path)
-            
-            os.makedirs(dir_path, exist_ok=True)
-            
-            logging.info(f"Exporting train and test file path.")
-            
-            train_set.to_csv(
-                self.data_ingestion_config.training_file_path, index=False, header=True
-            )
-
-            test_set.to_csv(
-                self.data_ingestion_config.testing_file_path, index=False, header=True
-            )
-            logging.info(f"Exported train and test file path.")
-
-            
-        except Exception as e:
-            raise NetworkSecurityException(e,sys)
-        
-        
-    def initiate_data_ingestion(self):
-        try:
-            dataframe=self.load_dataframe()
-            dataframe=self.export_data_into_feature_store(dataframe)
-            self.split_data_as_train_test(dataframe)
-            dataingestionartifact=DataIngestionArtifact(trained_file_path=self.data_ingestion_config.training_file_path,
-                                                        test_file_path=self.data_ingestion_config.testing_file_path)
-            return dataingestionartifact
-
-        except Exception as e:
-            raise NetworkSecurityException(e, sys) from e
+        logger.info("Loaded %d rows x %d columns from %s", len(df), len(df.columns), source)
+        return df

@@ -1,107 +1,73 @@
-import yaml
-from networksecurity.exception.exception import NetworkSecurityException
-from networksecurity.logging.logger import logging
-import os,sys
+"""Small file helpers used across the project."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import joblib
 import numpy as np
-#import dill
-import pickle
+import yaml
 
-from sklearn.metrics import r2_score
-from sklearn.model_selection import GridSearchCV
+from networksecurity.exception.exception import NetworkSecurityException
 
-def read_yaml_file(file_path: str) -> dict:
+
+def read_yaml_file(file_path: str | Path) -> dict:
     try:
         with open(file_path, "rb") as yaml_file:
             return yaml.safe_load(yaml_file)
     except Exception as e:
         raise NetworkSecurityException(e, sys) from e
-    
-def write_yaml_file(file_path: str, content: object, replace: bool = False) -> None:
+
+
+def write_yaml_file(file_path: str | Path, content: object) -> None:
     try:
-        if replace:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "w") as file:
-            yaml.dump(content, file)
-    except Exception as e:
-        raise NetworkSecurityException(e, sys)
-    
-def save_numpy_array_data(file_path: str, array: np.array):
-    """
-    Save numpy array data to file
-    file_path: str location of file to save
-    array: np.array data to save
-    """
-    try:
-        dir_path = os.path.dirname(file_path)
-        os.makedirs(dir_path, exist_ok=True)
-        with open(file_path, "wb") as file_obj:
-            np.save(file_obj, array)
+        Path(file_path).parent.mkdir(parents=True, exist_ok=True)
+        with open(file_path, "w", encoding="utf-8") as file:
+            yaml.safe_dump(content, file, sort_keys=False)
     except Exception as e:
         raise NetworkSecurityException(e, sys) from e
-    
-def save_object(file_path: str, obj: object) -> None:
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, Path):
+        return value.as_posix()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
+def write_json(file_path: str | Path, content: Any) -> Path:
+    path = Path(file_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(content, indent=2, default=_json_default) + "\n", encoding="utf-8")
+    return path
+
+
+def read_json(file_path: str | Path) -> Any:
+    return json.loads(Path(file_path).read_text(encoding="utf-8"))
+
+
+def save_object(file_path: str | Path, obj: object) -> None:
+    """Persist a Python object with joblib (efficient for scikit-learn models)."""
     try:
-        logging.info("Entered the save_object method of MainUtils class")
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, "wb") as file_obj:
-            pickle.dump(obj, file_obj)
-        logging.info("Exited the save_object method of MainUtils class")
+        Path(file_path).parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(obj, file_path)
     except Exception as e:
         raise NetworkSecurityException(e, sys) from e
-    
-def load_object(file_path: str, ) -> object:
+
+
+def load_object(file_path: str | Path) -> object:
+    """Load an object saved with save_object. Only load files this project created:
+    unpickling runs code, so never load model files from untrusted sources."""
     try:
-        if not os.path.exists(file_path):
-            raise Exception(f"The file: {file_path} is not exists")
-        with open(file_path, "rb") as file_obj:
-            print(file_obj)
-            return pickle.load(file_obj)
+        if not Path(file_path).exists():
+            raise FileNotFoundError(f"The file: {file_path} does not exist")
+        return joblib.load(file_path)
     except Exception as e:
         raise NetworkSecurityException(e, sys) from e
-    
-def load_numpy_array_data(file_path: str) -> np.array:
-    """
-    load numpy array data from file
-    file_path: str location of file to load
-    return: np.array data loaded
-    """
-    try:
-        with open(file_path, "rb") as file_obj:
-            return np.load(file_obj)
-    except Exception as e:
-        raise NetworkSecurityException(e, sys) from e
-    
-
-
-def evaluate_models(X_train, y_train,X_test,y_test,models,param):
-    try:
-        report = {}
-
-        for i in range(len(list(models))):
-            model = list(models.values())[i]
-            para=param[list(models.keys())[i]]
-
-            gs = GridSearchCV(model,para,cv=3)
-            gs.fit(X_train,y_train)
-
-            model.set_params(**gs.best_params_)
-            model.fit(X_train,y_train)
-
-            #model.fit(X_train, y_train)  # Train model
-
-            y_train_pred = model.predict(X_train)
-
-            y_test_pred = model.predict(X_test)
-
-            train_model_score = r2_score(y_train, y_train_pred)
-
-            test_model_score = r2_score(y_test, y_test_pred)
-
-            report[list(models.keys())[i]] = test_model_score
-
-        return report
-
-    except Exception as e:
-        raise NetworkSecurityException(e, sys)

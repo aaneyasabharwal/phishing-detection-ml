@@ -1,0 +1,92 @@
+# Central configuration for data processing, training, evaluation and monitoring.
+# Every number used by the pipeline lives here so that experiments are reproducible
+# and the choices are easy to explain.
+
+seed: 42
+
+data:
+  # How to treat identical feature vectors that carry BOTH labels
+  # (after exact duplicates are removed). "drop" removes every such row:
+  # the label is genuinely ambiguous, and keeping one copy could put the same
+  # input in train and test with different answers.
+  conflict_strategy: drop
+
+split:
+  # Fractions of the cleaned dataset. Train = 1 - test - validation.
+  test_size: 0.20        # untouched until the single final evaluation
+  validation_size: 0.20  # probability calibration + threshold analysis
+
+training:
+  cv_folds: 5
+  # Model selection uses the mean cross-validated score on the TRAINING split only.
+  selection_metric: f1   # F1 of the phishing class (positive class = 1)
+  tie_breaker: roc_auc
+  n_jobs: -1
+  # Probabilities shown to users come from a calibrated model (fitted on the
+  # validation split). Sigmoid (Platt) scaling is used because the validation
+  # split is small; isotonic regression needs more data to avoid overfitting.
+  calibration_method: sigmoid
+  decision_threshold: 0.5
+
+# Absolute quality bar a model must meet before it can become the production
+# ("champion") model, and the comparison rule used by controlled retraining.
+acceptance:
+  min_f1: 0.90
+  min_recall: 0.90
+  min_roc_auc: 0.95
+  max_false_positive_rate: 0.10
+  # Largest allowed gap between cross-validated F1 and test F1 (overfitting check).
+  max_cv_test_f1_gap: 0.05
+  # A retrained candidate may not be worse than the current champion by more than this.
+  max_f1_drop_vs_champion: 0.005
+
+drift:
+  # Population Stability Index thresholds (industry rule of thumb).
+  psi_warning: 0.10
+  psi_alert: 0.25
+  # Chi-square test significance level per feature (Bonferroni-corrected in code).
+  p_value: 0.01
+  # Below this many rows the drift report is marked as unreliable.
+  min_samples: 50
+  # Share of features in alert state that triggers a dataset-level drift alert.
+  dataset_alert_share: 0.20
+
+# Hyperparameter grids. "full" is used for real training; "quick" keeps the
+# same structure with tiny grids so the test suite and CI run in seconds.
+profiles:
+  full:
+    logistic_regression:
+      model__C: [0.01, 0.1, 1.0, 10.0, 100.0]
+      model__class_weight: [null, balanced]
+    decision_tree:
+      model__max_depth: [3, 5, 8, 12, null]
+      model__min_samples_leaf: [1, 2, 5, 10]
+      model__criterion: [gini, entropy]
+      model__class_weight: [null, balanced]
+    random_forest:
+      model__n_estimators: [200, 400]
+      model__max_depth: [null, 10, 20]
+      model__min_samples_leaf: [1, 2, 4]
+      model__max_features: [sqrt, log2]
+      model__class_weight: [null, balanced]
+    gradient_boosting:
+      model__n_estimators: [100, 200, 400]
+      model__learning_rate: [0.03, 0.1, 0.3]
+      model__max_depth: [2, 3, 4]
+      model__subsample: [0.8, 1.0]
+    adaboost:
+      model__n_estimators: [50, 100, 200, 400]
+      model__learning_rate: [0.1, 0.5, 1.0]
+  quick:
+    logistic_regression:
+      model__C: [1.0]
+    decision_tree:
+      model__max_depth: [5, null]
+    random_forest:
+      model__n_estimators: [30]
+      model__max_depth: [null]
+    gradient_boosting:
+      model__n_estimators: [30]
+      model__max_depth: [3]
+    adaboost:
+      model__n_estimators: [30]

@@ -1,16 +1,33 @@
 # Runtime dependencies (Python 3.11). Direct dependencies are pinned here;
 # the full resolved set (including transitive packages) is in requirements-lock.txt.
+
+# Data and machine learning
 numpy==1.26.4
 pandas==2.2.3
 scipy==1.14.1
 scikit-learn==1.5.2
+joblib==1.4.2
+shap==0.46.0
+matplotlib==3.9.4
+
+# Configuration
 PyYAML==6.0.2
 python-dotenv==1.0.1
+
+# Experiment tracking and model registry
 mlflow==2.17.2
+
+# Prediction API
 fastapi==0.115.6
 uvicorn==0.32.1
 python-multipart==0.0.20
 jinja2==3.1.4
+pydantic==2.10.4
+
+# Dashboard
+streamlit==1.41.1
+requests==2.32.3
+
 # MongoDB is optional (DATA_SOURCE=mongo); kept installed so that mode works out of the box.
 pymongo==4.10.1
 certifi==2024.12.14

@@ -1,3 +1,8 @@
+# Schema of the UCI Phishing Websites dataset.
+# Each feature is the output of a heuristic rule: -1 = phishing indicator,
+# 0 = suspicious, 1 = legitimate indicator (Redirect uses 0/1).
+# allowed_values lists the codes observed for each feature; anything else is rejected.
+
 columns:
   - having_IP_Address: int64
   - URL_Length: int64
@@ -23,14 +28,13 @@ columns:
   - popUpWidnow: int64
   - Iframe: int64
   - age_of_domain: int64
-  - DNSRecord: int64 
+  - DNSRecord: int64
   - web_traffic: int64
   - Page_Rank: int64
   - Google_Index: int64
   - Links_pointing_to_page: int64
   - Statistical_report: int64
   - Result: int64
-
 
 numerical_columns:
   - having_IP_Address
@@ -47,7 +51,7 @@ numerical_columns:
   - HTTPS_token
   - Request_URL
   - URL_of_Anchor
-  - Links_in_tags 
+  - Links_in_tags
   - SFH
   - Submitting_to_email
   - Abnormal_URL
@@ -57,10 +61,49 @@ numerical_columns:
   - popUpWidnow
   - Iframe
   - age_of_domain
-  - DNSRecord 
+  - DNSRecord
   - web_traffic
   - Page_Rank
   - Google_Index
   - Links_pointing_to_page
   - Statistical_report
   - Result
+
+target:
+  name: Result
+  # Raw dataset coding. The pipeline encodes phishing as 1 and legitimate as 0.
+  raw_values:
+    phishing: -1
+    legitimate: 1
+
+allowed_values:
+  having_IP_Address: [-1, 1]
+  URL_Length: [-1, 0, 1]
+  Shortining_Service: [-1, 1]
+  having_At_Symbol: [-1, 1]
+  double_slash_redirecting: [-1, 1]
+  Prefix_Suffix: [-1, 1]
+  having_Sub_Domain: [-1, 0, 1]
+  SSLfinal_State: [-1, 0, 1]
+  Domain_registeration_length: [-1, 1]
+  Favicon: [-1, 1]
+  port: [-1, 1]
+  HTTPS_token: [-1, 1]
+  Request_URL: [-1, 1]
+  URL_of_Anchor: [-1, 0, 1]
+  Links_in_tags: [-1, 0, 1]
+  SFH: [-1, 0, 1]
+  Submitting_to_email: [-1, 1]
+  Abnormal_URL: [-1, 1]
+  Redirect: [0, 1]
+  on_mouseover: [-1, 1]
+  RightClick: [-1, 1]
+  popUpWidnow: [-1, 1]
+  Iframe: [-1, 1]
+  age_of_domain: [-1, 1]
+  DNSRecord: [-1, 1]
+  web_traffic: [-1, 0, 1]
+  Page_Rank: [-1, 1]
+  Google_Index: [-1, 1]
+  Links_pointing_to_page: [-1, 0, 1]
+  Statistical_report: [-1, 1]

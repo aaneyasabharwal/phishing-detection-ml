@@ -1,68 +1,106 @@
-"""Schema and data-validation behaviour.
-
-Tests marked xfail(strict=True) record KNOWN BUGS found in the audit. They are
-expected to fail today; when a later milestone fixes the bug they will start
-passing, pytest will report XPASS as a failure, and the marker must be removed.
-"""
+"""Schema loading, target encoding and data validation."""
+import numpy as np
+import pandas as pd
 import pytest
-import yaml
 
-from networksecurity.components.data_validation import DataValidation
-from networksecurity.entity.artifact_entity import DataIngestionArtifact
-from networksecurity.entity.config_entity import DataValidationConfig
+from networksecurity.components.data_validation import (
+    LEGITIMATE,
+    PHISHING,
+    DataValidationError,
+    validate_dataframe,
+)
 
-from conftest import SCHEMA_PATH, TARGET
-
-
-@pytest.fixture
-def validator(pipeline_config, monkeypatch):
-    monkeypatch.chdir(SCHEMA_PATH.parents[1])  # schema path is relative to the repo root
-    config = DataValidationConfig(pipeline_config)
-    artifact = DataIngestionArtifact(trained_file_path="unused", test_file_path="unused")
-    return DataValidation(artifact, config)
+from conftest import TARGET
 
 
-def test_schema_file_parses_and_lists_31_columns(schema, schema_columns):
-    assert len(schema_columns) == 31
-    assert schema_columns[-1] == TARGET
-    assert len(set(schema_columns)) == 31, "duplicate column names in schema"
+def test_schema_lists_30_features_in_dataset_order(schema, raw_df):
+    assert len(schema.feature_columns) == 30
+    assert list(schema.feature_columns) == [c for c in raw_df.columns if c != TARGET]
+    assert schema.target_column == TARGET
 
 
-def test_schema_declares_int64_for_every_column(schema):
-    assert all(next(iter(item.values())) == "int64" for item in schema["columns"])
+def test_schema_allowed_values_cover_the_data(schema, raw_df):
+    for column in schema.feature_columns:
+        assert set(raw_df[column].unique()) <= set(schema.allowed_values[column]), column
 
 
-def test_numerical_columns_section_matches_columns(schema, schema_columns):
-    assert [c.strip() for c in schema["numerical_columns"]] == schema_columns
+def test_ternary_and_binary_feature_groups(schema):
+    assert len(schema.ternary_features) == 8
+    assert len(schema.binary_features) == 22
+    assert "SSLfinal_State" in schema.ternary_features
+    assert set(schema.allowed_values["Redirect"]) == {0, 1}
 
 
-@pytest.mark.xfail(strict=True, reason="Audit issue #5: column check compares with "
-                   "len(schema)=2 top-level keys, so valid data always fails. Fix in M1.")
-def test_column_count_check_accepts_valid_data(validator, raw_df):
-    assert validator.validate_number_of_columns(raw_df) is True
+def test_target_encoding_phishing_is_one(schema):
+    encoded = schema.encode_target(pd.Series([-1, 1, -1]))
+    assert encoded.tolist() == [PHISHING, LEGITIMATE, PHISHING] == [1, 0, 1]
 
 
-def test_column_count_check_rejects_missing_column(validator, raw_df):
-    assert validator.validate_number_of_columns(raw_df.drop(columns=["URL_Length"])) is False
+def test_target_decoding_round_trips(schema):
+    raw = pd.Series([-1, 1, 1, -1])
+    assert schema.decode_target(schema.encode_target(raw)).tolist() == raw.tolist()
 
 
-def test_drift_report_written_for_every_column(validator, raw_df):
-    half = len(raw_df) // 2
-    validator.detect_dataset_drift(raw_df.iloc[:half], raw_df.iloc[half:])
-    with open(validator.data_validation_config.drift_report_file_path) as f:
-        report = yaml.safe_load(f)
-    assert set(report) == set(raw_df.columns)
-    assert all(0.0 <= entry["p_value"] <= 1.0 for entry in report.values())
+def test_unknown_target_value_is_rejected(schema):
+    with pytest.raises(DataValidationError, match="Unknown label"):
+        schema.encode_target(pd.Series([-1, 1, 0]))
 
 
-def test_drift_check_finds_no_drift_between_identical_data(validator, raw_df):
-    validator.detect_dataset_drift(raw_df, raw_df.copy())
-    with open(validator.data_validation_config.drift_report_file_path) as f:
-        report = yaml.safe_load(f)
-    assert not any(entry["drift_status"] for entry in report.values())
+def test_valid_dataset_passes(schema, raw_df):
+    report = validate_dataframe(raw_df, schema)
+    assert report.is_valid, report.summary()
+    assert report.n_rows == len(raw_df)
 
 
-@pytest.mark.xfail(strict=True, reason="Audit issue #6: detect_dataset_drift returns None, "
-                   "so validation_status is never a real boolean. Fix in M1.")
-def test_drift_check_returns_a_status(validator, raw_df):
-    assert isinstance(validator.detect_dataset_drift(raw_df, raw_df.copy()), bool)
+def test_features_only_mode_does_not_require_target(schema, raw_df):
+    assert validate_dataframe(raw_df.drop(columns=[TARGET]), schema, require_target=False).is_valid
+    # ...and tolerates a label column if one is present.
+    assert validate_dataframe(raw_df, schema, require_target=False).is_valid
+
+
+def _codes(report):
+    return {issue.code for issue in report.issues}
+
+
+def test_missing_and_unexpected_columns_are_both_reported(schema, raw_df):
+    df = raw_df.drop(columns=["URL_Length", "SFH"]).assign(extra_col=1)
+    report = validate_dataframe(df, schema)
+    assert {"missing_columns", "unexpected_columns"} <= _codes(report)
+    message = report.summary()
+    assert "URL_Length" in message and "SFH" in message and "extra_col" in message
+
+
+def test_invalid_code_reports_column_and_rows(schema, raw_df):
+    df = raw_df.head(20).copy()
+    df.loc[3, "Prefix_Suffix"] = 0  # Prefix_Suffix only allows -1 and 1
+    report = validate_dataframe(df, schema)
+    issue = next(i for i in report.issues if i.code == "invalid_value")
+    assert issue.column == "Prefix_Suffix"
+    assert issue.example_rows == (3,)
+    assert "[-1, 1]" in issue.message
+
+
+def test_missing_non_numeric_and_non_integer_values(schema, raw_df):
+    df = raw_df.head(10).astype(object)
+    df.loc[0, "port"] = np.nan
+    df.loc[1, "Favicon"] = "yes"
+    df.loc[2, "Iframe"] = 0.5
+    codes = _codes(validate_dataframe(df, schema))
+    assert {"missing_values", "non_numeric", "non_integer"} <= codes
+
+
+def test_invalid_target_values(schema, raw_df):
+    df = raw_df.head(10).copy()
+    df.loc[0, TARGET] = 0
+    assert "invalid_target" in _codes(validate_dataframe(df, schema))
+
+
+def test_empty_frame_is_invalid(schema, raw_df):
+    assert "empty" in _codes(validate_dataframe(raw_df.head(0), schema))
+
+
+def test_raise_if_invalid_carries_the_report(schema, raw_df):
+    report = validate_dataframe(raw_df.drop(columns=["port"]), schema)
+    with pytest.raises(DataValidationError) as excinfo:
+        report.raise_if_invalid()
+    assert excinfo.value.report is report

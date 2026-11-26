@@ -1,9 +1,14 @@
 """Shared fixtures for the test suite.
 
-Tests never touch MongoDB, AWS or the network. Anything the pipeline writes
-(artifacts, models, MLflow runs) goes into pytest's temporary directories.
+Tests never touch MongoDB, AWS or the network. Everything the pipeline writes
+(artifacts, models, MLflow runs, reports, logs) goes into pytest's temporary
+directories via environment variables, so the repository stays clean.
 """
-from datetime import datetime
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +16,9 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+os.environ.setdefault("LOG_DIR", str(Path(os.getenv("TMP", "/tmp")) / "phishing-test-logs"))
+
 DATA_PATH = REPO_ROOT / "Network_Data" / "phisingData.csv"
 SCHEMA_PATH = REPO_ROOT / "data_schema" / "schema.yaml"
 SAMPLE_PREDICT_CSV = REPO_ROOT / "valid_data" / "test.csv"
@@ -23,32 +31,68 @@ def raw_df() -> pd.DataFrame:
 
 
 @pytest.fixture(scope="session")
-def schema() -> dict:
+def schema_dict() -> dict:
     with open(SCHEMA_PATH, "rb") as f:
         return yaml.safe_load(f)
 
 
 @pytest.fixture(scope="session")
-def schema_columns(schema) -> list[str]:
+def schema_columns(schema_dict) -> list[str]:
     """Column names in schema order (the schema stores a list of {name: dtype})."""
-    return [next(iter(item)) for item in schema["columns"]]
+    return [next(iter(item)) for item in schema_dict["columns"]]
+
+
+@pytest.fixture(scope="session")
+def schema():
+    from networksecurity.components.data_validation import DataSchema
+
+    return DataSchema.load(SCHEMA_PATH)
+
+
+@pytest.fixture(scope="session")
+def params() -> dict:
+    from networksecurity.config import load_params
+
+    return load_params(REPO_ROOT / "config" / "params.yaml")
+
+
+@pytest.fixture
+def settings(tmp_path, monkeypatch):
+    """Settings whose every output directory lives in tmp_path."""
+    from networksecurity.config import Settings
+
+    monkeypatch.delenv("MONGO_DB_URL", raising=False)
+    base = Settings.from_env()
+    return replace(
+        base,
+        data_source="csv",
+        data_file_path=DATA_PATH,
+        artifacts_dir=tmp_path / "Artifacts",
+        model_store_dir=tmp_path / "model_store",
+        reports_dir=tmp_path / "reports",
+        monitoring_dir=tmp_path / "monitoring",
+        mlflow_tracking_uri=f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}",
+        training_profile="quick",
+        admin_api_key="test-admin-key",
+    )
+
+
+@pytest.fixture(scope="session")
+def prepared(params):
+    """The real M1 data preparation (clean + split) on the full dataset."""
+    from networksecurity.config import Settings
+    from networksecurity.pipeline.data_pipeline import prepare_data
+
+    settings = replace(Settings.from_env(), data_source="csv", data_file_path=DATA_PATH)
+    return prepare_data(settings, params)
 
 
 @pytest.fixture
 def sample_df(raw_df) -> pd.DataFrame:
-    """A small, stratified, reproducible sample of the real dataset."""
+    """A small, stratified, reproducible sample of the raw dataset."""
     return (
-        raw_df.groupby(TARGET, group_keys=False)
+        raw_df.drop_duplicates()
+        .groupby(TARGET, group_keys=False)
         .apply(lambda g: g.sample(n=200, random_state=0))
         .reset_index(drop=True)
     )
-
-
-@pytest.fixture
-def pipeline_config(tmp_path):
-    """A TrainingPipelineConfig whose artifact directory lives in tmp_path."""
-    from networksecurity.entity.config_entity import TrainingPipelineConfig
-
-    config = TrainingPipelineConfig(timestamp=datetime(2026, 1, 1, 12, 0, 0))
-    config.artifact_dir = str(tmp_path / "Artifacts" / config.timestamp)
-    return config
