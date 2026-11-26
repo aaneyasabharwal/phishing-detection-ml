@@ -40,13 +40,20 @@ from networksecurity.serving.schemas import (
     UrlRequest,
     WebsiteFeatures,
 )
-from networksecurity.url_analysis import LiveNetwork, UnsafeURLError, UrlFeatureExtractor
+from networksecurity.url_analysis import (
+    HostNotFoundError,
+    LiveNetwork,
+    UnsafeURLError,
+    UrlFeatureExtractor,
+)
+from networksecurity.url_model.service import UrlModelNotAvailable, UrlModelService
 
 logger = get_logger("api")
-URL_NOTICE = ("Experimental: the indicators were computed from the live URL with the published "
-              "rules (some adapted to today's web). The training data contains no URLs, so this "
-              "path has not been validated; unmeasurable indicators are reflected in the "
-              "probability range.")
+URL_NOTICE = ("The verdict comes from the URL model, trained on 196,377 recent sites (PhiUSIIL, "
+              "2024) and tested on sites it never saw; it judges the site name only. Well-known "
+              "sites are recognised from the Tranco top-sites list. The page indicators and the "
+              "2012 indicator model are shown for comparison: that model was trained on 2012 "
+              "data and does not recognise modern phishing.")
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_ROWS = 5000
 
@@ -57,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.service.load()
+        app.state.url_service.load()
         yield
 
     app = FastAPI(
@@ -70,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.service = ModelService(settings)
     app.state.prediction_log = PredictionLogger(settings.monitoring_dir)
     app.state.url_extractor = UrlFeatureExtractor(LiveNetwork())
+    app.state.url_service = UrlModelService(settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -88,6 +97,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(ModelNotAvailable)
     async def _no_model(_: Request, exc: ModelNotAvailable):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+    @app.exception_handler(UrlModelNotAvailable)
+    async def _no_url_model(_: Request, exc: UrlModelNotAvailable):
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
     def service() -> ModelService:
@@ -175,28 +188,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "model_version": results[0]["model_version"],
         })
 
+    @app.get("/model/url/info", tags=["model"])
+    async def url_model_info():
+        return app.state.url_service.info()
+
     @app.post("/predict/url", tags=["prediction"])
     def predict_url(request: UrlRequest):
-        """EXPERIMENTAL. Fetch a URL, compute the 30 indicators from it, and predict.
+        """Judge a URL.
 
-        Indicators that can no longer be measured (Alexa rank, PageRank, Google index,
-        inbound links, PhishTank reports, and page features if the page cannot be fetched)
-        are filled with their most common training value; `probability_range` shows the
-        predictions over all their possible values, and `verdict` is "uncertain" when that
-        range crosses the decision threshold. The dataset has no URLs, so this extractor
-        could not be validated against the training data.
+        `verdict` comes from the URL model (`url_model`): the site is trusted if it is a
+        well-known site on the Tranco allowlist, otherwise the model scores the site name.
+        The model was trained on recent labelled URLs and tested on sites it never saw.
 
-        Results are not written to the prediction log, because the filled-in values would
-        distort drift monitoring.
+        For comparison, the page is also fetched (public http/https addresses only) and the
+        30 indicators of the 2012 dataset are measured (`page_analysis`) and scored by the
+        indicator model (`indicator_model`). That model does not recognise modern phishing,
+        so it never decides the verdict. If the host does not resolve (the site may be
+        offline), only the URL model result is returned.
+
+        Results are not written to the prediction log.
         """
         try:
-            analysis = app.state.url_extractor.analyse(request.url)
-        except UnsafeURLError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            url_result = app.state.url_service.predict(request.url)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        result = service().predict_partial(analysis.features)
-        return {**analysis.as_dict(), "result": result, "notice": URL_NOTICE}
+        page, page_error, indicator = None, None, None
+        try:
+            analysis = app.state.url_extractor.analyse(request.url)
+            page = analysis.as_dict()
+            if service().is_ready:
+                indicator = service().predict_partial(analysis.features)
+        except HostNotFoundError as exc:
+            page_error = str(exc)
+        except UnsafeURLError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"url": url_result["url"], "verdict": url_result["verdict"], "url_model": url_result,
+                "page_analysis": page, "page_analysis_error": page_error,
+                "indicator_model": indicator, "notice": URL_NOTICE}
 
     # ------------------------------------------------------------ monitoring (read-only)
     @app.get("/monitoring/predictions/summary", tags=["monitoring"])

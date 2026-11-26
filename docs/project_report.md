@@ -21,7 +21,11 @@ precision 0.9692, recall 0.9577, F1 0.9634, ROC-AUC 0.9947, PR-AUC 0.9951, false
 rate 3.25%**. SHAP explanations identify `SSLfinal_State` and `URL_of_Anchor` as the dominant
 indicators. The model is served by a validated FastAPI service and a Streamlit dashboard,
 tracked in MLflow, versioned behind an acceptance gate, monitored for data drift with the
-Population Stability Index, and retrained only under administrator control.
+Population Stability Index, and retrained only under administrator control. Because the 2012
+model does not recognise modern phishing, URLs are judged by a second model trained on the
+PhiUSIIL dataset (2024): after removing collection shortcuts it scores the site name with
+**F1 0.758 and ROC-AUC 0.892** on 39,276 unseen sites, together with a narrow allowlist of
+well-known sites from the Tranco ranking.
 
 ## 2. Introduction
 
@@ -110,7 +114,7 @@ correlates +0.715 with `Result`, which is only consistent with `Result = 1` mean
 **Input scope.** Several indicators require WHOIS records, traffic rankings (Alexa),
 Google PageRank or the page's HTML, and the dataset contains only the indicator codes, never
 the URLs. The model therefore classifies a website *from its 30 indicators*. An experimental
-URL mode (Section 15) computes the indicators from a live URL; because there are no URLs in
+URL mode (Section 16) computes the indicators from a live URL; because there are no URLs in
 the data, that extractor cannot be validated against the training set.
 
 The value frequencies also show that the published rules were not always applied the way
@@ -326,7 +330,88 @@ check SHAP additivity (base value + contributions = model output) for every mode
 Calibration is applied after the explained model; because it is monotonic, it never changes
 the direction of a contribution. SHAP describes what the model learned, not causation.
 
-## 15. Application architecture
+## 15. URL model trained on modern data
+
+**Why it was needed.** The experimental URL mode first fed indicators measured from live sites
+into the 2012 indicator model. Typical modern phishing profiles (valid HTTPS, a brand-new
+domain, no '-' in the name) all scored 0.9-4% phishing, because in the 2012 data a trusted
+certificate meant "legitimate" (only 15% of HTTPS sites were phishing) and `Prefix_Suffix = 1`
+occurred only for legitimate sites. A model trained on recent data was needed.
+
+**Data.** PhiUSIIL Phishing URL dataset (UCI, 2024, CC BY 4.0): 235,795 URLs, 134,850
+legitimate and 100,945 phishing. Before training, the URLs were checked for shortcuts:
+
+| Pattern | Legitimate | Phishing |
+|---|---|---|
+| Starts with `https://www.` | 100% | 2.4% |
+| Has a path after the domain | 0% | 28.4% |
+| Ends with `/` | 0% | 36.5% |
+| Sub-domain other than `www` | 2.9% | 54.4% |
+
+Every legitimate URL is a bare homepage, so a model on the full URL would learn the collection
+method (reported accuracies near 99% on this dataset come largely from such shortcuts). The
+model therefore scores only the **site**: the registered domain, using the private section of
+the Public Suffix List so that free-hosting platforms count as suffixes
+(`secure-paypal.web.app` has the name `secure-paypal`). Scheme, `www`, other sub-domains and
+the path are ignored.
+
+**Cleaning and split.** The URLs map to 196,595 sites. 106 sites with both labels and 112
+"phishing" sites that are really hosting platforms (`weeblysite.com`, `ipfs.io`,
+`square.site`, `google.com` via Forms/Sites, `windows.net` storage and others) were removed,
+leaving **196,377 sites (32.7% phishing)**. Each site appears once, so no site can be in two
+splits: training 117,825, validation 39,276, test 39,276 (stratified, seed 42).
+
+**Features and models.** TF-IDF weights of character 1-5-grams of the site name, plus tokens
+for the suffix (e.g. `tld=xyz`, `tld=web.app`) and a hosting-platform flag. Candidates were a
+class-prior baseline, multinomial Naive Bayes and logistic regression (balanced class
+weights), each tuned with stratified 5-fold GridSearchCV on the training split.
+
+| Model | CV F1 | CV ROC-AUC | CV recall |
+|---|---|---|---|
+| **Logistic Regression (C = 1)** | **0.7515 ± 0.0038** | 0.889 | 0.709 |
+| Multinomial Naive Bayes (alpha = 0.1) | 0.7347 ± 0.0046 | 0.875 | 0.625 |
+| Baseline (class prior) | 0.0000 | 0.500 | 0.000 |
+
+Logistic regression was calibrated with Platt scaling on the validation split. Because only a
+third of the sites are phishing, the calibrated probabilities are lower, so the decision
+threshold was chosen on the **validation** split as the value with the best F1 (0.40); the
+test split was used once.
+
+**Test results (39,276 unseen sites).**
+
+| Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | False-positive rate |
+|---|---|---|---|---|---|---|
+| 0.8565 | 0.8463 | 0.6862 | 0.7579 | 0.8918 | 0.8625 | 6.07% |
+
+Confusion matrix: 8,825 phishing sites caught, 4,035 missed, 1,603 legitimate sites flagged,
+24,813 correctly passed. Calibration lowered the Brier score from 0.1150 to 0.1055. The
+CV-test F1 gap is 0.0064 and the model passed the URL acceptance gate (F1 >= 0.70, recall >=
+0.65, ROC-AUC >= 0.85, FPR <= 0.15; lower than for the indicator model because a site name
+alone carries much less information), so it became the URL champion (v0001).
+
+**Well-known sites.** A name-only model cannot tell `google.com` from `google-docs-share.xyz`
+reliably, because brand names appear mostly inside phishing names. Sites in the top 10,000
+of the Tranco ranking (list 947P2) are therefore trusted, but only when the link is the bare
+site or `www.<site>`, the site is not a shortener or redirect service and the link carries no
+second URL. Measured on all PhiUSIIL URLs, this trusts 0.95% of legitimate URLs and 0.063% of
+phishing URLs (64 of 100,945). A plain domain allowlist would have been far worse: phishing
+URLs are more often on top-ranked domains (6.5% within the top 10,000) than legitimate ones
+(2.5%), because phishing is hosted on popular platforms.
+
+**Live check (not an accuracy estimate).** google.com, github.com and onlinesbi.sbi were
+recognised as well-known; thapar.edu (0.1%) and wikipedia.org (3.2%) were rated legitimate by
+the model; five invented phishing-style domains (`paypal-account-verify-login.xyz`,
+`secure-netflix-billing-update.top`, `sbi-kyc-update-online.in`, `appleid-locked-support.com`,
+`amaz0n-giftcard-claim.online`) scored 83-100% even though they do not resolve. A page on
+`sites.google.com` was flagged, because the name alone cannot separate real and phishing
+pages on a shared platform.
+
+**Limitations.** The model sees only the site name: a phishing page on an innocent-looking or
+compromised domain passes, and about 31% of phishing sites in the test set were missed at the
+chosen threshold. Legitimate sites in PhiUSIIL are mostly homepages of listed websites, so
+performance on small, unusual legitimate domains may be lower than measured.
+
+## 16. Application architecture
 
 * **FastAPI** (`app.py`): `/predict` (one website with calibrated probability and SHAP
   explanation), `/predict/batch` (≤ 1,000), `/predict/file` (CSV upload, HTML or JSON),
@@ -337,25 +422,17 @@ the direction of a contribution. SHAP describes what the model learned, not caus
   colour-vision deficiency. Screenshots: `docs/screenshots/`.
 * **Prediction log**: time, random request id, model version, the 30 codes, prediction and
   probability. No IP addresses, URLs or other personal data.
-* **Experimental URL mode** (`networksecurity/url_analysis/`, `POST /predict/url`, dashboard
-  "Check a URL"): fetches the page (text only, at most 2 MB, no scripts run), resolves DNS,
-  checks the TLS certificate and reads the domain's RDAP registration record, then applies
-  the published rule for each indicator. Every indicator is reported as *measured*,
-  *adapted* (the original rule needs something that no longer holds, e.g. certificates older
-  than one year or a port scan; the evidence text explains the change) or *unavailable*.
-  Five indicators cannot be measured any more (Alexa rank, PageRank, Google index, inbound
-  links, PhishTank reports), and page indicators are unavailable if the page cannot be
-  fetched. Unavailable indicators are filled with their most common training value for the
-  headline probability, and the model is also scored on every combination of their possible
-  values; the verdict is *uncertain* when that range crosses the threshold. Only http/https
-  URLs on public addresses are fetched (private, loopback and link-local addresses are
-  refused, including after redirects), and URL results are not written to the prediction
-  log because filled-in values would distort drift monitoring. On live legitimate sites
-  (wikipedia.org, github.com, thapar.edu) 23-25 indicators were measured and all three were
-  rated legitimate (probability ≤ 2.4% across the range); this is a sanity check, not an
-  accuracy estimate.
+* **URL check** (`POST /predict/url`, dashboard "Check a URL"): the verdict comes from the URL
+  model of Section 15 (allowlist first, then the site-name model), which works even when the
+  site is offline. For comparison, the page is also fetched (http/https on public addresses
+  only, re-checked after every redirect, 2 MB and 10 s limits, no scripts run) and the 30
+  indicators of the 2012 dataset are measured with the published rules
+  (`networksecurity/url_analysis/`): each is reported as measured, adapted (with the reason)
+  or unavailable, and scored by the indicator model with a probability range over the
+  unmeasurable ones. That model does not decide the verdict. URL results are not written to
+  the prediction log.
 
-## 16. MLOps implementation
+## 17. MLOps implementation
 
 * **Experiment tracking (MLflow, SQLite backend):** one parent run per training with a nested
   run per candidate (hyperparameters, CV metrics, timings), test/validation metrics, figures,
@@ -379,7 +456,7 @@ the direction of a contribution. SHAP describes what the model learned, not caus
   candidate failing an absolute threshold, or worse than the champion, is rejected and the
   champion is kept.
 
-## 17. Deployment
+## 18. Deployment
 
 * **Docker:** `python:3.11-slim-bookworm`, pinned dependencies, non-root user, health check,
   API on port 8000; models and data in a mounted volume, never in the image.
@@ -390,13 +467,14 @@ the direction of a contribution. SHAP describes what the model learned, not caus
   for the container to report healthy. No secrets needed.
 * **AWS:** an optional manual workflow pushes the image to ECR and runs it on an EC2 host.
 
-## 18. Limitations
+## 19. Limitations
 
-1. **Input scope:** the model was trained on the 30 engineered indicators. The experimental
-   URL mode measures most of them from a live URL, but it cannot be validated against the
-   training data (which has no URLs), five indicators can no longer be measured (Alexa
-   traffic rank was retired in 2022; Google PageRank is no longer public), and the dataset's
-   value frequencies suggest its rules were not always applied as described.
+1. **Input scope:** the indicator model was trained on 2012 indicators and does not
+   recognise modern phishing; URLs are judged by the separate URL model (Section 15), which
+   sees only the site name (F1 0.758, recall 0.686 on unseen sites). Five indicators can no
+   longer be measured (Alexa traffic rank was retired in 2022; Google PageRank is no longer
+   public), and the dataset's value frequencies suggest its rules were not always applied as
+   described.
 2. **Dataset age and size:** the data dates from the early 2010s, and only 5,721 unique
    websites remain after cleaning. Phishing techniques have changed since (for example, most
    phishing sites now use HTTPS), so performance on today's web is unknown.
@@ -410,18 +488,21 @@ the direction of a contribution. SHAP describes what the model learned, not caus
    long-term use.
 7. **Docker was not executed on the development machine** (Docker is not installed there);
    the image build and container smoke test are verified by the CI workflow.
+8. **URL model scope:** it judges the site name only, so phishing on compromised or
+   shared-platform domains (e.g. a Google Sites page) cannot be separated from real pages
+   there, and it misses about 31% of phishing sites at the chosen threshold.
 
-## 19. Future scope
+## 20. Future scope
 
-* A validated URL/HTML feature extractor to compute the indicators automatically, with its
-  own accuracy evaluation.
+* Page-content features for the URL model (forms, password fields, external resources),
+  measured identically at training and prediction time, on a dataset that includes the HTML.
 * Retraining on recent phishing feeds (e.g. labelled data from current reports) and
   re-validation of feature relevance.
 * Statistical comparison of the top two models (e.g. repeated CV with a corrected paired t-test).
 * Cost-sensitive threshold selection with explicit costs for missed phishing and false alarms.
 * Label-based performance monitoring with delayed feedback.
 
-## 20. Conclusion
+## 21. Conclusion
 
 The project turned a tutorial pipeline with hidden flaws into a reproducible, tested and
 explainable system. The most important improvements were methodological: removing
@@ -430,9 +511,12 @@ only, evaluating once on unseen data, treating phishing as the positive class an
 probabilities. On 1,145 unique unseen websites the calibrated Random Forest catches 95.8% of
 phishing sites while flagging 3.2% of legitimate ones (F1 0.963, ROC-AUC 0.995), explains each
 decision with SHAP, and runs behind a validated API, a dashboard, an acceptance gate, drift
-monitoring and controlled retraining.
+monitoring and controlled retraining. For URLs, a separate model trained on 2024 data catches
+69% of phishing sites from the name alone with 6.1% false alarms; the same discipline
+(removing shortcuts, one row per site, a single test) showed that much higher figures
+reported for that dataset come largely from how it was collected.
 
-## 21. References
+## 22. References
 
 1. R. M. Mohammad, F. Thabtah and L. McCluskey, "An assessment of features related to phishing
    websites using an automated technique," *Proc. Int. Conf. Internet Technology and Secured
@@ -470,3 +554,8 @@ monitoring and controlled retraining.
     Scoring*, Wiley, 2006.
 18. F. Pedregosa et al., "Scikit-learn: machine learning in Python," *Journal of Machine
     Learning Research*, 12, 2825–2830, 2011.
+19. A. Prasad and S. Chandra, "PhiUSIIL: A diverse security profile empowered phishing URL
+    detection framework based on similarity index and incremental learning," *Computers &
+    Security*, 136, 103545, 2024.
+20. V. Le Pochat, T. Van Goethem, S. Tajalizadehkhoob, M. Korczyński and W. Joosen, "Tranco: a
+    research-oriented top sites ranking hardened against manipulation," *Proc. NDSS*, 2019.

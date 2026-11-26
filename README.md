@@ -38,12 +38,39 @@ calibrated on the validation split, and evaluated once on the test split. Full r
 - **Delivery:** Docker image, docker compose, GitHub Actions CI with a container smoke test,
   optional manual AWS deployment.
 
-> **Input scope.** The model was trained on the 30 indicator values of the UCI dataset. The
-> experimental URL mode (`POST /predict/url`, dashboard "Check a URL") computes 24-25 of them
-> from a live URL (page HTML, DNS, TLS certificate, RDAP registration data) and reports a
-> probability *range* over the ones that can no longer be measured (Alexa rank, PageRank, Google
-> index, inbound links, PhishTank). The dataset contains no URLs, so the URL mode could not be
-> validated against the training data; treat its results as indicative.
+> **Two models.** The indicator model above was trained on the 30 indicators of the 2012 UCI
+> dataset and does not recognise modern phishing (most phishing sites now have valid HTTPS).
+> URLs are therefore judged by a second **URL model** trained on the PhiUSIIL dataset (2024),
+> described below.
+
+## URL model (checking a link)
+
+Paste a URL in the dashboard ("Check a URL") or call `POST /predict/url`.
+
+| URL model (logistic regression on the site name), 39,276 unseen sites | Accuracy | Precision | Recall | F1 | ROC-AUC | False-positive rate |
+|---|---|---|---|---|---|---|
+| Calibrated, threshold 0.40 (chosen on the validation split) | 0.8565 | 0.8463 | 0.6862 | **0.7579** | 0.8918 | 6.07% |
+
+* **Data:** PhiUSIIL Phishing URL dataset (UCI, 2024, CC BY 4.0), 235,795 URLs reduced to
+  196,377 unique sites; sites with conflicting labels and hosting platforms removed; each site
+  is in exactly one split (`Network_Data/url_dataset/README.md`).
+* **Shortcut removed:** every legitimate URL in PhiUSIIL is a bare `https://www.` homepage, so
+  the model scores only the site name (registered domain), never the scheme, `www`,
+  sub-domains or path. Much higher accuracies reported for this dataset rely on that shortcut.
+* **Well-known sites:** the top 10,000 domains of the Tranco ranking (list 947P2) are trusted
+  when the link is the bare site, not a shortener and not a redirect; this trusts 0.063% of the
+  dataset's phishing URLs.
+* **Explanation:** the parts of the name that pushed the score (e.g. `tld=xyz`, `-`, `update`).
+* **Comparison:** the page is also fetched (public http/https only, no scripts run) and the 30
+  indicators of the 2012 dataset are measured and scored by the indicator model, which does
+  not decide the verdict.
+* **Limits:** only the site name is judged, so phishing on a compromised or shared-platform
+  domain (e.g. a Google Sites page) cannot be separated from real pages there; about 31% of
+  phishing sites in the test set were missed.
+
+```powershell
+python -m networksecurity.url_model.train          # about 4 minutes; --profile quick for a smoke run
+```
 
 ## Architecture
 
@@ -136,7 +163,8 @@ Interactive docs: http://localhost:8000/docs
 | `POST /predict` | One website (30 fields) → label, calibrated probability, SHAP explanation |
 | `POST /predict/batch` | Up to 1,000 websites |
 | `POST /predict/file` | CSV upload → HTML table or JSON |
-| `POST /predict/url` | Experimental: measure the indicators from a live URL, then predict with a probability range |
+| `POST /predict/url` | Check a URL: URL model verdict (allowlist, then site-name model), plus the 2012 page indicators for comparison |
+| `GET /model/url/info` | URL model version, metrics and allowlist statistics |
 | `GET /model/info`, `GET /model/schema` | Served model and its metrics; indicator definitions |
 | `GET /health`, `GET /ready` | Liveness; readiness (503 until a model is loaded) |
 | `GET /monitoring/drift/latest`, `GET /monitoring/predictions/summary` | Monitoring |

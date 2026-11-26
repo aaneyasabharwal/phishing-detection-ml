@@ -2,6 +2,24 @@
 
 All work happens on feature branches. Each milestone is one local commit.
 
+## URL model trained on modern data
+
+- The first URL mode fed live-measured indicators to the 2012 model, which rated modern
+  phishing sites legitimate (valid HTTPS and no '-' are strong "legitimate" signals in 2012).
+- `networksecurity/url_model/`: a second model trained on the PhiUSIIL dataset (2024). It scores
+  the site name only, because every legitimate PhiUSIIL URL is a bare `https://www.` homepage.
+  196,377 unique sites; conflicting sites and hosting platforms removed; 60/20/20 split of
+  unique sites; Naive Bayes and logistic regression tuned with 5-fold CV; Platt calibration and
+  threshold (0.40) chosen on the validation split. Test: F1 0.7579, precision 0.8463, recall
+  0.6862, ROC-AUC 0.8918, FPR 6.07%. Versioned in `model_store/url` behind its own gate; MLflow
+  experiment `phishing-url-model`; reports in `reports/url_model/`.
+- Tranco top-10,000 allowlist (list 947P2) for bare well-known domains, excluding shorteners
+  and redirect links (trusts 0.063% of phishing URLs).
+- `POST /predict/url` now takes its verdict from the URL model and still works for offline
+  sites; the 2012 indicators are kept for comparison. New `GET /model/url/info`.
+- Fixed: `javascript:` and other non-web schemes are rejected instead of being read as hosts.
+- 195 tests in total.
+
 ## URL analysis (experimental)
 
 - `networksecurity/url_analysis/`: computes the 30 indicators from a live URL (page HTML,

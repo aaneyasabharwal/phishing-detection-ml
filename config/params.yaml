@@ -90,3 +90,40 @@ profiles:
       model__max_depth: [3]
     adaboost:
       model__n_estimators: [30]
+
+# URL model (networksecurity/url_model): scores the site name of a URL. Trained on the
+# PhiUSIIL Phishing URL dataset; see Network_Data/url_dataset/README.md.
+url_model:
+  dataset: Network_Data/url_dataset/phiusiil_urls.csv.gz
+  top_sites: Network_Data/url_dataset/tranco_top10k_947P2.csv
+  allowlist_top_n: 10000
+  # Phishing-only sites with at least this many URLs are hosting platforms
+  # (google.com via Forms/Sites, weebly.com, ipfs.io ...) and are not used for training.
+  min_platform_urls: 30
+  test_size: 0.20
+  validation_size: 0.20
+  cv_folds: 5
+  # "validation_f1": the threshold with the best F1 on the validation split (never the test split)
+  decision_threshold: validation_f1
+  n_jobs: 4
+  # A site name alone carries far less information than the 30 page indicators, so the
+  # gate is lower than for the indicator model. Measured results are reported as they are.
+  acceptance:
+    min_f1: 0.70
+    min_recall: 0.65
+    min_roc_auc: 0.85
+    max_false_positive_rate: 0.15
+    max_cv_test_f1_gap: 0.05
+    max_f1_drop_vs_champion: 0.005
+  profiles:
+    full:
+      logistic_regression:
+        clf__C: [1.0, 2.0, 4.0]
+      naive_bayes:
+        clf__alpha: [0.1, 0.3, 1.0]
+    quick:
+      sample_sites: 6000
+      logistic_regression:
+        clf__C: [2.0]
+      naive_bayes:
+        clf__alpha: [1.0]

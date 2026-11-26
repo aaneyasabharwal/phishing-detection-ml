@@ -40,7 +40,8 @@ services:
 
   trainer:
     <<: *app
-    command: ["python", "main.py"]
+    # Trains the indicator model, then the URL model (both into ./docker-data).
+    command: ["sh", "-c", "python main.py && python -m networksecurity.url_model.train"]
     profiles: ["jobs"]
 
   drift-check:

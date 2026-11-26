@@ -1,0 +1,4 @@
+model,key,eligible,configurations_tried,cv_f1_mean,cv_precision_mean,cv_recall_mean,cv_roc_auc_mean,cv_accuracy_mean,cv_f1_std,cv_precision_std,cv_recall_std,cv_roc_auc_std,cv_accuracy_std,best_params,search_seconds
+Baseline (class prior),baseline,False,1,0.0,0.0,0.0,0.5,0.6726,0.0,0.0,0.0,0.0,0.0,{},42.0
+Multinomial Naive Bayes,naive_bayes,True,3,0.7347,0.8909,0.6251,0.8746,0.8522,0.0046,0.0028,0.0066,0.0022,0.002,{'clf__alpha': 0.1},78.8
+Logistic Regression,logistic_regression,True,3,0.7515,0.7993,0.7091,0.889,0.8465,0.0038,0.0044,0.0039,0.0028,0.0024,{'clf__C': 1.0},128.2

@@ -108,6 +108,18 @@ def trained_env(tmp_path_factory, prepared, params):
         admin_api_key="test-admin-key",
     )
     result = run_training(settings, params, prepared=prepared, trigger="test")
+    # A small URL model (quick profile: 6,000 sites) in the same model store, for the
+    # URL-model, API and dashboard tests.
+    import copy
+
+    from networksecurity.url_model.train import run_url_training
+
+    # 6,000 sites are too few for the real URL gate, so the tests use a relaxed one to get a
+    # champion to serve; the gate itself is tested separately.
+    url_params = copy.deepcopy(params)
+    url_params["url_model"]["acceptance"].update(min_f1=0.5, min_recall=0.4, min_roc_auc=0.7,
+                                                 max_false_positive_rate=0.3)
+    run_url_training(settings, url_params, profile="quick")
     return settings, result
 
 
@@ -125,8 +137,10 @@ def sample_df(raw_df) -> pd.DataFrame:
 # Every test file belongs to exactly one CI stage (see .github/workflows/ci.yml).
 _STAGES = {
     "unit": {"test_dataset", "test_validation", "test_data_pipeline", "test_drift", "test_ingestion",
-             "test_model_store", "test_repository_hygiene", "test_url_features"},
-    "integration": {"test_model_training", "test_explainability", "test_retraining"},
+             "test_model_store", "test_repository_hygiene", "test_url_features",
+             "test_url_model_units"},
+    "integration": {"test_model_training", "test_explainability", "test_retraining",
+                    "test_url_model_training"},
     "api": {"test_api", "test_url_api"},
     "dashboard": {"test_dashboard"},
 }

@@ -31,6 +31,10 @@ class UnsafeURLError(ValueError):
     """The URL is not allowed (bad scheme, or it points to a non-public address)."""
 
 
+class HostNotFoundError(UnsafeURLError):
+    """The host name does not resolve (the site may be offline); nothing can be fetched."""
+
+
 @dataclass
 class FetchResult:
     requested_url: str
@@ -68,7 +72,7 @@ def check_public_host(host: str) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise UnsafeURLError(f"Host {host!r} does not resolve") from exc
+        raise HostNotFoundError(f"Host {host!r} does not resolve (the site may be offline)") from exc
     addresses = sorted({info[4][0] for info in infos})
     for address in addresses:
         ip = ipaddress.ip_address(address.split("%")[0])

@@ -80,7 +80,8 @@ def test_detect_page_analyses_a_url(dashboard_env):
     next(b for b in at.button if b.label == "Analyse URL").click().run()
     assert not at.exception
     text = " ".join(m.value for m in at.markdown)
-    assert "25 of 30 indicators measured" in text and "Experimental" in text
+    assert "example.com" in text and "URL model" in text
+    assert "25 of 30 indicators measured" in text          # comparison section
     table = next(d.value for d in at.dataframe if "evidence" in d.value.columns)
     assert len(table) == 30 and (table["value"] == "unknown").sum() == 5
 

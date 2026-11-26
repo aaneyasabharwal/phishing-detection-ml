@@ -239,12 +239,11 @@ allowed codes, missing or extra fields are rejected, and invalid requests get HT
 the field. CSV uploads get every problem listed (missing, unexpected, invalid columns).
 
 **32. Can the system take a URL as input?**
-Yes, in an experimental mode. It fetches the page, DNS, TLS certificate and RDAP registration
-record and applies the published rule for each indicator; about 25 of 30 can be measured.
-Five (Alexa rank, PageRank, Google index, inbound links, PhishTank) no longer have a source, so
-the model is scored on every combination of their values and the verdict is "uncertain" if the
-range crosses the threshold. I do not claim an accuracy for URL mode: the dataset has no URLs,
-so the extractor cannot be validated against the training data.
+Yes. URLs are judged by a separate URL model trained on the PhiUSIIL dataset (2024). It scores
+the site name and reaches F1 0.758, precision 0.846, recall 0.686 and ROC-AUC 0.892 on 39,276
+sites it never saw. Well-known sites (Tranco top 10,000, bare domain only) are trusted. I first
+tried measuring the 30 indicators from the live page and using the 2012 model, but it called
+modern phishing sites legitimate, so that is now shown only for comparison.
 
 **33. What does MLflow store?**
 One parent run per training with a nested run per algorithm (best hyperparameters, CV
@@ -308,7 +307,7 @@ model inside it, starts the API, sends a real prediction, checks that admin endp
 requests without a key, and waits for the container to be healthy. No secrets needed.
 
 **44. How many tests are there and what do they cover?**
-141 tests: dataset facts, schema validation, cleaning, splitting and leakage, preprocessing,
+195 tests (141 for the indicator system, 54 for URL analysis and the URL model): dataset facts, schema validation, cleaning, splitting and leakage, preprocessing,
 drift statistics, model store and gate, training and MLflow, SHAP additivity, retraining and
 admin security, API validation and consistency with the saved model, and headless dashboard
 pages.
@@ -326,7 +325,7 @@ most important feature. It would need recent labelled data and re-validation. Th
 supports that through controlled retraining.
 
 **47. If you had more time, what would you add?**
-A validated feature extractor for live websites, recent training data, a statistical test
+Page-content features for the URL model measured identically at training and prediction time, a statistical test
 between RF and GB (repeated CV with a corrected t-test), cost-sensitive threshold selection,
 and accuracy monitoring with delayed labels.
 
@@ -334,3 +333,30 @@ and accuracy monitoring with delayed labels.
 That evaluation design matters more than the choice of algorithm: the difference between the
 top models is 0.001 F1, while duplicates, test-set selection and the wrong positive class
 would each have made the reported results misleading.
+
+### URL model
+
+**49. Why did the 2012 model call real phishing sites legitimate?**
+Its strongest signal is the SSL certificate: in 2012 only 15% of HTTPS sites were phishing,
+so HTTPS meant "legitimate". Today most phishing sites have free valid certificates. In
+the dataset every site coded as having no '-' in its domain was legitimate. Typical modern
+phishing profiles scored 1-4%.
+
+**50. Why does the URL model ignore the path and `www`?**
+In PhiUSIIL every legitimate URL is exactly `https://www.<domain>` with no path, while 28% of
+phishing URLs have a path. A model on the whole URL would learn how the data was collected,
+not what phishing looks like. So it scores only the site name, and each site is used once,
+so no site is in both training and test.
+
+**51. Why is its F1 (0.758) lower than the indicator model's (0.963)?**
+It sees much less: only the domain name, not 30 measured properties of the page. The number
+is honest; higher figures reported for this dataset come largely from the shortcut above.
+
+**52. Why the Tranco allowlist, and why only bare domains?**
+Brand names such as "google" appear mostly inside phishing names, so a name model flags the
+real brand. Popular platforms also host phishing (Google Sites, Weebly, shorteners), so only
+the bare popular domain is trusted: 0.063% of the dataset's phishing URLs pass the rule.
+
+**53. How was the decision threshold chosen?**
+After calibration on the validation split, the threshold with the best validation F1 (0.40)
+was chosen. The test split was used once, after every choice was made.

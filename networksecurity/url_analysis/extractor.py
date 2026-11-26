@@ -86,12 +86,9 @@ class UrlAnalysis:
 
 # ---------------------------------------------------------------------------- helpers
 def normalise_url(raw: str) -> str:
-    url = raw.strip()
-    if not url:
-        raise ValueError("Enter a URL")
-    if "://" not in url:
-        url = "http://" + url
-    return url
+    from networksecurity.url_model.sites import normalise
+
+    return normalise(raw)
 
 
 def registered_domain(host: str) -> str:

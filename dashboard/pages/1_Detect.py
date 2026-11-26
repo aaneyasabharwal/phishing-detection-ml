@@ -19,7 +19,7 @@ from networksecurity.serving.schemas import FEATURE_DESCRIPTIONS, FEATURE_GROUPS
 
 page_setup("Detect", "🔎")
 header("Phishing detection", "Check a website",
-       "Paste a URL to have its indicators measured automatically (experimental), or set the 30 "
+       "Paste a URL to check it with the URL model, or set the 30 "
        "indicators yourself. The model returns a calibrated probability of phishing and the "
        "indicators that pushed the decision either way.")
 
@@ -72,18 +72,19 @@ def show_explanation(exp: dict) -> None:
         st.dataframe(pd.DataFrame(exp["contributions"]), hide_index=True, use_container_width=True)
 
 
-tab_url, tab_single, tab_batch = st.tabs(["Check a URL (experimental)", "Enter indicators", "Batch (CSV)"])
+tab_url, tab_single, tab_batch = st.tabs(["Check a URL", "Enter indicators (2012 model)", "Batch (CSV)"])
 
 # ------------------------------------------------------------------ URL
 with tab_url:
     with st.form("url_form"):
         url = st.text_input("Website address", placeholder="https://www.example.com/login")
         go = st.form_submit_button("Analyse URL", type="primary", use_container_width=True)
-    st.caption("The API fetches the page (text only, no scripts run), looks up DNS and the domain's "
-               "registration record, and computes the 30 indicators. Do not enter links that contain "
-               "personal tokens or passwords.")
+    st.caption("The URL model judges the site name (trained on recent phishing and legitimate sites); "
+               "well-known sites are recognised from the Tranco top-sites list. The page is also fetched "
+               "(text only, no scripts run) to show the 2012 indicators for comparison. Do not enter "
+               "links that contain personal tokens or passwords.")
     if go and url.strip():
-        with st.spinner("Fetching the page and measuring the indicators..."):
+        with st.spinner("Checking the URL..."):
             data, error = api_call("POST", "/predict/url", json={"url": url.strip()})
         if error:
             st.session_state.pop("url_result", None)
@@ -93,37 +94,64 @@ with tab_url:
 
     data = st.session_state.get("url_result")
     if data:
-        res = data["result"]
-        rng = res["probability_range"]
-        kind = res["verdict"]
-        title = {"phishing": "Likely PHISHING", "legitimate": "Likely LEGITIMATE",
-                 "uncertain": "UNCERTAIN: depends on indicators we could not measure"}[kind]
-        verdict_box(kind, title,
-                    f"Probability of phishing <b>{pct(res['phishing_probability'])}</b> "
-                    f"(range {pct(rng['min'])} to {pct(rng['max'])} over the unmeasured indicators) · "
-                    f"threshold {res['threshold']:.2f} · model {res['model_version']} · "
-                    f"{data['measured_count']} of 30 indicators measured")
-        st.altair_chart(probability_bar(res["phishing_probability"], res["threshold"],
-                                        rng["min"], rng["max"]), use_container_width=True, theme=None)
-        if data["final_url"] != data["url"]:
-            st.caption(f"Analysed {data['url']} → {data['final_url']} after {data['redirects']} redirect(s).")
-        if not data["page_fetched"]:
-            st.warning(f"The page could not be fetched ({data['fetch_error']}), so the page-content "
-                       "indicators are unknown and the range is wider.")
-        note(html.escape(data["notice"]) + " Unmeasured indicators were set to their most common "
-             "training value for the headline probability; the amber band shows the lowest and highest "
-             "probability over all their possible values.")
+        um = data["url_model"]
+        tm = um["test_metrics"]
+        if um["basis"] == "allowlist":
+            verdict_box("legitimate", "Well-known site",
+                        f"{html.escape(um['allowlist_reason'])} · site <b>{html.escape(um['site'])}</b>")
+        else:
+            is_phish = um["verdict"] == "phishing"
+            verdict_box("phishing" if is_phish else "legitimate",
+                        "Likely PHISHING" if is_phish else "No phishing signs in the site name",
+                        f"Probability of phishing <b>{pct(um['phishing_probability'])}</b> for the site "
+                        f"<b>{html.escape(um['site'])}</b> · threshold {um['threshold']:.2f} · URL model "
+                        f"{um['model_version']} ({html.escape(um['model'])})")
+            st.altair_chart(probability_bar(um["phishing_probability"], um["threshold"]),
+                            use_container_width=True, theme=None)
+        st.caption(f"URL model on test sites it never saw: F1 {tm['f1']:.3f}, precision "
+                   f"{tm['precision']:.3f}, recall {tm['recall']:.3f}, ROC-AUC {tm['roc_auc']:.3f}, "
+                   f"false-positive rate {pct(tm['false_positive_rate'])}. It judges the site name only, "
+                   "so a phishing page on an innocent-looking domain can still pass.")
 
-        table = pd.DataFrame(data["indicators"])
-        table["value"] = table.apply(lambda r: "unknown" if pd.isna(r["value"])
-                                     else f"{int(r['value']):+d} · {CODE_NAMES[int(r['value'])]}"
-                                     if int(r["value"]) else "0 · suspicious", axis=1)
-        table["status"] = table["status"].map(STATUS_LABEL)
-        st.markdown("**Measured indicators**")
-        st.dataframe(table[["feature", "value", "status", "evidence"]], hide_index=True,
-                     use_container_width=True, height=420,
-                     column_config={"evidence": st.column_config.TextColumn(width="large")})
-        show_explanation(res["explanation"])
+        exp = um["explanation"]
+        if um["basis"] == "model" and exp.get("available"):
+            left, right = st.columns(2)
+            with left:
+                st.markdown("**Parts of the name that point to phishing**")
+                for c in exp["top_phishing"]:
+                    st.markdown(f"- {html.escape(c['feature'])} → +{c['contribution']:.2f}")
+                if not exp["top_phishing"]:
+                    st.caption("None")
+            with right:
+                st.markdown("**Parts of the name that point to a normal site**")
+                for c in exp["top_legitimate"]:
+                    st.markdown(f"- {html.escape(c['feature'])} → {c['contribution']:.2f}")
+                if not exp["top_legitimate"]:
+                    st.caption("None")
+        note(html.escape(data["notice"]))
+
+        with st.expander("Page indicators and the 2012 indicator model (for comparison)"):
+            page, ind = data["page_analysis"], data["indicator_model"]
+            if page is None:
+                st.info(f"The page was not analysed: {data['page_analysis_error']}")
+            else:
+                if ind:
+                    rng = ind["probability_range"]
+                    st.markdown(f"2012 indicator model: probability of phishing "
+                                f"{pct(ind['phishing_probability'])} (range {pct(rng['min'])} to "
+                                f"{pct(rng['max'])}), {page['measured_count']} of 30 indicators measured. "
+                                "This model was trained on 2012 data and does not recognise modern "
+                                "phishing, so it does not decide the verdict.")
+                if page["final_url"] != page["url"]:
+                    st.caption(f"{page['url']} → {page['final_url']} after {page['redirects']} redirect(s).")
+                table = pd.DataFrame(page["indicators"])
+                table["value"] = table.apply(lambda r: "unknown" if pd.isna(r["value"])
+                                             else f"{int(r['value']):+d} · {CODE_NAMES[int(r['value'])]}"
+                                             if int(r["value"]) else "0 · suspicious", axis=1)
+                table["status"] = table["status"].map(STATUS_LABEL)
+                st.dataframe(table[["feature", "value", "status", "evidence"]], hide_index=True,
+                             use_container_width=True, height=420,
+                             column_config={"evidence": st.column_config.TextColumn(width="large")})
 
 # ------------------------------------------------------------------ manual indicators
 with tab_single:
