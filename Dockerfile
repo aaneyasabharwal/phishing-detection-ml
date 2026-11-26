@@ -31,10 +31,11 @@ COPY scripts ./scripts
 COPY .streamlit ./.streamlit
 COPY app.py main.py setup.py ./
 
-# Run as an unprivileged user.
+# Run as an unprivileged user. MLflow's SQLite store creates ./mlruns (the default
+# experiment's artifact root) on start-up, so that folder must be writable too.
 RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /app/data \
-    && chown -R appuser:appuser /app/data
+    && mkdir -p /app/data /app/mlruns \
+    && chown -R appuser:appuser /app/data /app/mlruns
 USER appuser
 
 EXPOSE 8000 8501

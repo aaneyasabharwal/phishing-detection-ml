@@ -29,12 +29,20 @@ DIVERGING_CMAP = matplotlib.colors.LinearSegmentedColormap.from_list(
 )
 
 
+def _font_family() -> list[str]:
+    """Segoe UI where installed (Windows), otherwise DejaVu Sans, without findfont warnings."""
+    from matplotlib import font_manager
+
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    return [name for name in ("Segoe UI", "DejaVu Sans") if name in installed] + ["sans-serif"]
+
+
 def apply_style() -> None:
     plt.rcParams.update({
         "figure.facecolor": SURFACE,
         "axes.facecolor": SURFACE,
         "savefig.facecolor": SURFACE,
-        "font.family": ["Segoe UI", "DejaVu Sans", "sans-serif"],
+        "font.family": _font_family(),
         "font.size": 10,
         "axes.titlesize": 12,
         "axes.titleweight": "semibold",

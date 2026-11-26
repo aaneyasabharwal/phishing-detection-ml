@@ -83,6 +83,8 @@ def test_dockerfile_is_reproducible_and_safe():
     assert "pip install -r requirements.txt" in text
     assert "USER appuser" in text and "HEALTHCHECK" in text
     assert "EXPOSE 8000" in text
+    # the non-root user must be able to write where MLflow creates ./mlruns (WORKDIR /app)
+    assert "chown -R appuser:appuser /app/data /app/mlruns" in text
     copy_lines = [line for line in text.splitlines() if line.startswith("COPY")]
     assert not any(".env" in line for line in copy_lines), "secrets must not be copied into the image"
     ignored = (REPO_ROOT / ".dockerignore").read_text().split()
