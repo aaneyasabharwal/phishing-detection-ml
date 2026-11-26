@@ -87,6 +87,30 @@ def prepared(params):
     return prepare_data(settings, params)
 
 
+@pytest.fixture(scope="session")
+def trained_env(tmp_path_factory, prepared, params):
+    """Train once (quick grids) into a temporary model store / MLflow DB, reused by
+    the model, explainability, API and retraining tests."""
+    from networksecurity.config import Settings
+    from networksecurity.pipeline.training_pipeline import run_training
+
+    root = tmp_path_factory.mktemp("trained")
+    settings = replace(
+        Settings.from_env(),
+        data_source="csv",
+        data_file_path=DATA_PATH,
+        artifacts_dir=root / "Artifacts",
+        model_store_dir=root / "model_store",
+        reports_dir=root / "reports",
+        monitoring_dir=root / "monitoring",
+        mlflow_tracking_uri=f"sqlite:///{(root / 'mlflow.db').as_posix()}",
+        training_profile="quick",
+        admin_api_key="test-admin-key",
+    )
+    result = run_training(settings, params, prepared=prepared, trigger="test")
+    return settings, result
+
+
 @pytest.fixture
 def sample_df(raw_df) -> pd.DataFrame:
     """A small, stratified, reproducible sample of the raw dataset."""

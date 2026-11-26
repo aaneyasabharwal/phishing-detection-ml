@@ -16,6 +16,8 @@ python-dotenv==1.0.1
 
 # Experiment tracking and model registry
 mlflow==2.17.2
+# MLflow 2.17 imports a class that SQLAlchemy 2.1 removed; keep the 2.0 series.
+sqlalchemy==2.0.36
 
 # Prediction API
 fastapi==0.115.6

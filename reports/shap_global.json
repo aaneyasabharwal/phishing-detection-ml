@@ -1,0 +1,160 @@
+{
+  "method": "tree",
+  "output_units": "probability",
+  "model": "RandomForestClassifier",
+  "base_value": 0.517686,
+  "n_rows": 500,
+  "rows_source": "test split sample",
+  "feature_importance": [
+    {
+      "feature": "SSLfinal_State",
+      "mean_abs_shap": 0.190398,
+      "mean_shap": -6.3e-05
+    },
+    {
+      "feature": "URL_of_Anchor",
+      "mean_abs_shap": 0.144901,
+      "mean_shap": -0.013161
+    },
+    {
+      "feature": "having_Sub_Domain",
+      "mean_abs_shap": 0.054726,
+      "mean_shap": 0.000991
+    },
+    {
+      "feature": "web_traffic",
+      "mean_abs_shap": 0.04999,
+      "mean_shap": 0.002527
+    },
+    {
+      "feature": "Prefix_Suffix",
+      "mean_abs_shap": 0.047097,
+      "mean_shap": 0.005744
+    },
+    {
+      "feature": "Links_in_tags",
+      "mean_abs_shap": 0.037066,
+      "mean_shap": 0.000524
+    },
+    {
+      "feature": "SFH",
+      "mean_abs_shap": 0.031829,
+      "mean_shap": 0.00435
+    },
+    {
+      "feature": "having_IP_Address",
+      "mean_abs_shap": 0.021918,
+      "mean_shap": 0.000237
+    },
+    {
+      "feature": "Domain_registeration_length",
+      "mean_abs_shap": 0.019536,
+      "mean_shap": -0.001422
+    },
+    {
+      "feature": "Request_URL",
+      "mean_abs_shap": 0.018945,
+      "mean_shap": -0.002031
+    },
+    {
+      "feature": "Google_Index",
+      "mean_abs_shap": 0.015464,
+      "mean_shap": -0.002808
+    },
+    {
+      "feature": "Links_pointing_to_page",
+      "mean_abs_shap": 0.013532,
+      "mean_shap": 0.000898
+    },
+    {
+      "feature": "DNSRecord",
+      "mean_abs_shap": 0.008119,
+      "mean_shap": -1e-05
+    },
+    {
+      "feature": "age_of_domain",
+      "mean_abs_shap": 0.006568,
+      "mean_shap": 0.000961
+    },
+    {
+      "feature": "Abnormal_URL",
+      "mean_abs_shap": 0.00534,
+      "mean_shap": 0.000339
+    },
+    {
+      "feature": "Statistical_report",
+      "mean_abs_shap": 0.004774,
+      "mean_shap": -0.000106
+    },
+    {
+      "feature": "Page_Rank",
+      "mean_abs_shap": 0.004439,
+      "mean_shap": 0.000873
+    },
+    {
+      "feature": "Redirect",
+      "mean_abs_shap": 0.004069,
+      "mean_shap": -0.001037
+    },
+    {
+      "feature": "Shortining_Service",
+      "mean_abs_shap": 0.004061,
+      "mean_shap": 0.0004
+    },
+    {
+      "feature": "URL_Length",
+      "mean_abs_shap": 0.003984,
+      "mean_shap": 0.000463
+    },
+    {
+      "feature": "HTTPS_token",
+      "mean_abs_shap": 0.003911,
+      "mean_shap": -0.000166
+    },
+    {
+      "feature": "popUpWidnow",
+      "mean_abs_shap": 0.0033,
+      "mean_shap": 0.000409
+    },
+    {
+      "feature": "having_At_Symbol",
+      "mean_abs_shap": 0.003158,
+      "mean_shap": 9e-05
+    },
+    {
+      "feature": "double_slash_redirecting",
+      "mean_abs_shap": 0.002226,
+      "mean_shap": 4.1e-05
+    },
+    {
+      "feature": "on_mouseover",
+      "mean_abs_shap": 0.001953,
+      "mean_shap": -3.4e-05
+    },
+    {
+      "feature": "Favicon",
+      "mean_abs_shap": 0.001933,
+      "mean_shap": 7e-06
+    },
+    {
+      "feature": "Submitting_to_email",
+      "mean_abs_shap": 0.00192,
+      "mean_shap": 0.000191
+    },
+    {
+      "feature": "port",
+      "mean_abs_shap": 0.001891,
+      "mean_shap": -0.000217
+    },
+    {
+      "feature": "Iframe",
+      "mean_abs_shap": 0.001335,
+      "mean_shap": 0.000185
+    },
+    {
+      "feature": "RightClick",
+      "mean_abs_shap": 0.000477,
+      "mean_shap": 5.2e-05
+    }
+  ]
+}

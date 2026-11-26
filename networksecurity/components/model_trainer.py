@@ -1,170 +1,247 @@
-import os
-import sys
+"""Candidate models, cross-validated hyperparameter search and model selection.
 
-from networksecurity.exception.exception import NetworkSecurityException 
-from networksecurity.logging.logger import logging
+Rules enforced here (and tested):
+* Only the TRAINING split is passed to this module. Every candidate is tuned with
+  stratified k-fold GridSearchCV; preprocessing is inside the Pipeline, so each fold's
+  preprocessor is fitted on that fold's training part only.
+* The best model is chosen by mean cross-validated F1 of the phishing class
+  (tie-breaker: ROC-AUC). The validation and test splits play no part in the choice.
+* A DummyClassifier baseline is trained the same way so every result can be compared
+  with "no skill". It is never eligible for selection.
+"""
+from __future__ import annotations
 
-from networksecurity.entity.artifact_entity import DataTransformationArtifact,ModelTrainerArtifact
-from networksecurity.entity.config_entity import ModelTrainerConfig
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
-
-
-from networksecurity.utils.ml_utils.model.estimator import NetworkModel
-from networksecurity.utils.main_utils.utils import save_object,load_object
-from networksecurity.utils.main_utils.utils import load_numpy_array_data,evaluate_models
-from networksecurity.utils.ml_utils.metric.classification_metric import get_classification_score
-
+import numpy as np
+import pandas as pd
+from sklearn.base import ClassifierMixin
+from sklearn.dummy import DummyClassifier
+from sklearn.ensemble import AdaBoostClassifier, GradientBoostingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import r2_score
-from sklearn.neighbors import KNeighborsClassifier
+from sklearn.metrics import confusion_matrix, make_scorer
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier
-from sklearn.ensemble import (
-    AdaBoostClassifier,
-    GradientBoostingClassifier,
-    RandomForestClassifier,
-)
-import mlflow
-from urllib.parse import urlparse
 
-from dotenv import load_dotenv
+from networksecurity.components.data_transformation import build_preprocessor
+from networksecurity.components.data_validation import DataSchema
+from networksecurity.logging.logger import get_logger
 
-# MLflow tracking settings come from the environment (or a local .env file).
-# If MLFLOW_TRACKING_URI is not set, MLflow logs to a local ./mlruns folder.
-# To use a remote server, set MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME and
-# MLFLOW_TRACKING_PASSWORD in .env -- never hardcode credentials in source code.
-load_dotenv()
+logger = get_logger(__name__)
 
 
-class ModelTrainer:
-    def __init__(self,model_trainer_config:ModelTrainerConfig,data_transformation_artifact:DataTransformationArtifact):
-        try:
-            self.model_trainer_config=model_trainer_config
-            self.data_transformation_artifact=data_transformation_artifact
-        except Exception as e:
-            raise NetworkSecurityException(e,sys)
-        
-    def track_mlflow(self,best_model,classificationmetric):
-        tracking_url_type_store = urlparse(mlflow.get_tracking_uri()).scheme
-        with mlflow.start_run():
-            mlflow.log_param("model_type", type(best_model).__name__)
-            mlflow.log_metric("f1_score",classificationmetric.f1_score)
-            mlflow.log_metric("precision",classificationmetric.precision_score)
-            mlflow.log_metric("recall_score",classificationmetric.recall_score)
-
-            # Model registry does not work with a local file store
-            if tracking_url_type_store != "file":
-                mlflow.sklearn.log_model(best_model, "model", registered_model_name=type(best_model).__name__)
-            else:
-                mlflow.sklearn.log_model(best_model, "model")
+@dataclass(frozen=True)
+class CandidateSpec:
+    key: str
+    display_name: str
+    encoding: str
+    factory: Callable[[int], ClassifierMixin]
+    rationale: str
+    eligible: bool = True
 
 
-        
-    def train_model(self,X_train,y_train,x_test,y_test):
-        models = {
-                "Random Forest": RandomForestClassifier(verbose=1),
-                "Decision Tree": DecisionTreeClassifier(),
-                "Gradient Boosting": GradientBoostingClassifier(verbose=1),
-                "Logistic Regression": LogisticRegression(verbose=1),
-                "AdaBoost": AdaBoostClassifier(),
-            }
-        params={
-            "Decision Tree": {
-                'criterion':['gini', 'entropy', 'log_loss'],
-                # 'splitter':['best','random'],
-                # 'max_features':['sqrt','log2'],
-            },
-            "Random Forest":{
-                # 'criterion':['gini', 'entropy', 'log_loss'],
-                
-                # 'max_features':['sqrt','log2',None],
-                'n_estimators': [8,16,32,128,256]
-            },
-            "Gradient Boosting":{
-                # 'loss':['log_loss', 'exponential'],
-                'learning_rate':[.1,.01,.05,.001],
-                'subsample':[0.6,0.7,0.75,0.85,0.9],
-                # 'criterion':['squared_error', 'friedman_mse'],
-                # 'max_features':['auto','sqrt','log2'],
-                'n_estimators': [8,16,32,64,128,256]
-            },
-            "Logistic Regression":{},
-            "AdaBoost":{
-                'learning_rate':[.1,.01,.001],
-                'n_estimators': [8,16,32,64,128,256]
-            }
-            
+CANDIDATES: dict[str, CandidateSpec] = {
+    spec.key: spec for spec in [
+        CandidateSpec(
+            "dummy", "Baseline (class prior)", "ordinal",
+            lambda seed: DummyClassifier(strategy="prior"),
+            "No-skill reference: always predicts the training class balance.",
+            eligible=False,
+        ),
+        CandidateSpec(
+            "logistic_regression", "Logistic Regression", "onehot",
+            lambda seed: LogisticRegression(max_iter=5000, random_state=seed),
+            "Linear, interpretable baseline; coefficients give direction of effect.",
+        ),
+        CandidateSpec(
+            "decision_tree", "Decision Tree", "ordinal",
+            lambda seed: DecisionTreeClassifier(random_state=seed),
+            "Human-readable rules; captures interactions; prone to overfitting.",
+        ),
+        CandidateSpec(
+            "random_forest", "Random Forest", "ordinal",
+            lambda seed: RandomForestClassifier(random_state=seed, n_jobs=1),
+            "Bagged trees: reduces variance of a single tree; robust default.",
+        ),
+        CandidateSpec(
+            "gradient_boosting", "Gradient Boosting", "ordinal",
+            lambda seed: GradientBoostingClassifier(random_state=seed),
+            "Sequential trees fit residual errors; strong on tabular data.",
+        ),
+        CandidateSpec(
+            "adaboost", "AdaBoost", "ordinal",
+            lambda seed: AdaBoostClassifier(algorithm="SAMME", random_state=seed),
+            "Reweights hard examples; classic boosting, compared with gradient boosting.",
+        ),
+    ]
+}
+
+
+def false_positive_rate(y_true, y_pred) -> float:
+    tn, fp, _, _ = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    return fp / (fp + tn) if (fp + tn) else 0.0
+
+
+SCORING = {
+    "accuracy": "accuracy",
+    "precision": "precision",
+    "recall": "recall",
+    "f1": "f1",
+    "roc_auc": "roc_auc",
+    "pr_auc": "average_precision",
+    # make_scorer negates "lower is better" metrics; the sign is flipped back below.
+    "fpr": make_scorer(false_positive_rate, greater_is_better=False),
+}
+NEGATED_METRICS = {"fpr"}
+
+
+def build_pipeline(spec: CandidateSpec, schema: DataSchema, seed: int) -> Pipeline:
+    return Pipeline([
+        ("preprocess", build_preprocessor(spec.encoding, schema)),
+        ("model", spec.factory(seed)),
+    ])
+
+
+@dataclass
+class CandidateResult:
+    key: str
+    display_name: str
+    encoding: str
+    eligible: bool
+    best_params: dict[str, Any]
+    cv_mean: dict[str, float]
+    cv_std: dict[str, float]
+    train_mean: dict[str, float]
+    n_configurations: int
+    search_seconds: float
+    refit_seconds: float
+    inference_ms_per_1000: float
+    best_estimator: Pipeline = field(repr=False)
+
+    @property
+    def overfit_gap_f1(self) -> float:
+        return self.train_mean["f1"] - self.cv_mean["f1"]
+
+    def as_row(self) -> dict[str, Any]:
+        row = {
+            "model": self.display_name,
+            "key": self.key,
+            "eligible": self.eligible,
+            "encoding": self.encoding,
+            "configurations_tried": self.n_configurations,
         }
-        model_report:dict=evaluate_models(X_train=X_train,y_train=y_train,X_test=x_test,y_test=y_test,
-                                          models=models,param=params)
-        
-        ## To get best model score from dict
-        best_model_score = max(sorted(model_report.values()))
-
-        ## To get best model name from dict
-
-        best_model_name = list(model_report.keys())[
-            list(model_report.values()).index(best_model_score)
-        ]
-        best_model = models[best_model_name]
-        y_train_pred=best_model.predict(X_train)
-
-        classification_train_metric=get_classification_score(y_true=y_train,y_pred=y_train_pred)
-        
-        ## Track the experiements with mlflow
-        self.track_mlflow(best_model,classification_train_metric)
+        for metric in SCORING:
+            row[f"cv_{metric}_mean"] = round(self.cv_mean[metric], 4)
+            row[f"cv_{metric}_std"] = round(self.cv_std[metric], 4)
+        row["train_f1_mean"] = round(self.train_mean["f1"], 4)
+        row["overfit_gap_f1"] = round(self.overfit_gap_f1, 4)
+        row["search_seconds"] = round(self.search_seconds, 2)
+        row["refit_seconds"] = round(self.refit_seconds, 3)
+        row["inference_ms_per_1000_rows"] = round(self.inference_ms_per_1000, 3)
+        row["best_params"] = {k.replace("model__", ""): v for k, v in self.best_params.items()}
+        return row
 
 
-        y_test_pred=best_model.predict(x_test)
-        classification_test_metric=get_classification_score(y_true=y_test,y_pred=y_test_pred)
+def tune_candidate(
+    spec: CandidateSpec,
+    grid: dict[str, list],
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    schema: DataSchema,
+    seed: int,
+    cv_folds: int,
+    n_jobs: int,
+) -> CandidateResult:
+    cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=seed)
+    search = GridSearchCV(
+        build_pipeline(spec, schema, seed),
+        param_grid=grid or {},
+        scoring=SCORING,
+        refit="f1",
+        cv=cv,
+        n_jobs=n_jobs,
+        return_train_score=True,
+        error_score="raise",
+    )
+    started = time.perf_counter()
+    search.fit(X_train, y_train)
+    search_seconds = time.perf_counter() - started
 
-        self.track_mlflow(best_model,classification_test_metric)
+    best = search.best_index_
+    results = search.cv_results_
 
-        preprocessor = load_object(file_path=self.data_transformation_artifact.transformed_object_file_path)
-            
-        model_dir_path = os.path.dirname(self.model_trainer_config.trained_model_file_path)
-        os.makedirs(model_dir_path,exist_ok=True)
+    def pick(prefix: str) -> dict[str, float]:
+        values = {}
+        for metric in SCORING:
+            value = float(results[f"{prefix}_{metric}"][best])
+            values[metric] = -value if metric in NEGATED_METRICS and prefix.endswith("test") else value
+        return values
 
-        Network_Model=NetworkModel(preprocessor=preprocessor,model=best_model)
-        save_object(self.model_trainer_config.trained_model_file_path,obj=Network_Model)
-        #model pusher
-        save_object("final_model/model.pkl",best_model)
-        
+    cv_mean = pick("mean_test")
+    cv_std = {m: float(results[f"std_test_{m}"][best]) for m in SCORING}
+    train_mean = {m: (-float(results[f"mean_train_{m}"][best]) if m in NEGATED_METRICS
+                      else float(results[f"mean_train_{m}"][best])) for m in SCORING}
 
-        ## Model Trainer Artifact
-        model_trainer_artifact=ModelTrainerArtifact(trained_model_file_path=self.model_trainer_config.trained_model_file_path,
-                             train_metric_artifact=classification_train_metric,
-                             test_metric_artifact=classification_test_metric
-                             )
-        logging.info(f"Model trainer artifact: {model_trainer_artifact}")
-        return model_trainer_artifact
+    estimator = search.best_estimator_
+    sample = X_train.iloc[: min(1000, len(X_train))]
+    started = time.perf_counter()
+    for _ in range(5):
+        estimator.predict_proba(sample)
+    inference = (time.perf_counter() - started) / 5 * (1000 / len(sample)) * 1000
+
+    logger.info("%s: CV F1 %.4f +/- %.4f (%d configs, %.1fs)", spec.display_name,
+                cv_mean["f1"], cv_std["f1"], len(results["params"]), search_seconds)
+    return CandidateResult(
+        key=spec.key,
+        display_name=spec.display_name,
+        encoding=spec.encoding,
+        eligible=spec.eligible,
+        best_params=dict(search.best_params_),
+        cv_mean=cv_mean,
+        cv_std=cv_std,
+        train_mean=train_mean,
+        n_configurations=len(results["params"]),
+        search_seconds=search_seconds,
+        refit_seconds=float(search.refit_time_),
+        inference_ms_per_1000=inference,
+        best_estimator=estimator,
+    )
 
 
-        
+def run_experiments(
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    schema: DataSchema,
+    params: dict[str, Any],
+    profile: str,
+    candidates: list[str] | None = None,
+) -> list[CandidateResult]:
+    grids = params["profiles"][profile]
+    keys = candidates or list(CANDIDATES)
+    seed, folds = params["seed"], params["training"]["cv_folds"]
+    n_jobs = params["training"].get("n_jobs", -1)
+    return [
+        tune_candidate(CANDIDATES[k], grids.get(k, {}), X_train, y_train, schema, seed, folds, n_jobs)
+        for k in keys
+    ]
 
 
-       
-    
-    
-        
-    def initiate_model_trainer(self)->ModelTrainerArtifact:
-        try:
-            train_file_path = self.data_transformation_artifact.transformed_train_file_path
-            test_file_path = self.data_transformation_artifact.transformed_test_file_path
+def select_best(results: list[CandidateResult], metric: str, tie_breaker: str) -> CandidateResult:
+    """Highest mean CV `metric` (rounded to 4 dp), ties broken by `tie_breaker`."""
+    eligible = [r for r in results if r.eligible]
+    if not eligible:
+        raise ValueError("No eligible candidate models were trained")
+    return max(eligible, key=lambda r: (round(r.cv_mean[metric], 4),
+                                        round(r.cv_mean[tie_breaker], 4)))
 
-            #loading training array and testing array
-            train_arr = load_numpy_array_data(train_file_path)
-            test_arr = load_numpy_array_data(test_file_path)
 
-            x_train, y_train, x_test, y_test = (
-                train_arr[:, :-1],
-                train_arr[:, -1],
-                test_arr[:, :-1],
-                test_arr[:, -1],
-            )
+def comparison_table(results: list[CandidateResult]) -> pd.DataFrame:
+    table = pd.DataFrame([r.as_row() for r in results])
+    return table.sort_values(["eligible", "cv_f1_mean"], ascending=[False, False]).reset_index(drop=True)
 
-            model_trainer_artifact=self.train_model(x_train,y_train,x_test,y_test)
-            return model_trainer_artifact
 
-            
-        except Exception as e:
-            raise NetworkSecurityException(e,sys)
+def mean_cv_f1(results: list[CandidateResult]) -> np.ndarray:
+    return np.array([r.cv_mean["f1"] for r in results])

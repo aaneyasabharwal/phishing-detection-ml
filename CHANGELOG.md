@@ -2,6 +2,45 @@
 
 All work happens on the `feature/mlops-upgrade` branch. Each milestone is one local commit.
 
+## M2 + M3: Model experimentation, evaluation and explainable AI
+
+Committed together because global SHAP explanations are produced inside the training
+pipeline, so the two were built and tested as one unit.
+
+**M2: machine learning**
+- `components/model_trainer.py`: Logistic Regression, Decision Tree, Random Forest,
+  Gradient Boosting and AdaBoost, plus a `DummyClassifier` no-skill baseline. Each is
+  tuned with stratified 5-fold `GridSearchCV` on the **training split only**, scored
+  on accuracy, precision, recall, F1, ROC-AUC, PR-AUC and false-positive rate, with
+  train scores recorded (overfitting gap), search time and inference time.
+- Selection: highest mean CV F1 for phishing (tie-breaker ROC-AUC). The validation and
+  test splits are never used for selection (enforced by a test that spies on every fit).
+- XGBoost not added: scikit-learn's Gradient Boosting already represents boosted trees,
+  and on 3,432 training rows of -1/0/1 codes another boosting library would add a
+  dependency without a distinct idea to compare.
+- Probability calibration: sigmoid (Platt) scaling fitted on the validation split, so the
+  probability shown to users is calibrated (Brier score reported before/after).
+- `components/model_evaluation.py`: metrics, confusion matrix, classification report,
+  ROC/PR/calibration curves, threshold analysis and figures.
+- `registry/model_store.py`: versioned model bundles (calibrated model + selected
+  pipeline + SHAP background + metadata: data hashes, git commit, library versions,
+  metrics), an acceptance gate (absolute thresholds, CV-vs-test gap, comparison with the
+  current champion on the same test split) and controlled promotion with an audit log.
+- `registry/tracking.py`: MLflow (SQLite backend): parent run + nested run per candidate,
+  model logged with signature, registered as `phishing-detector`, version tags for
+  approval status, `champion` alias.
+- `pipeline/training_pipeline.py` + `main.py`: the end-to-end training command.
+- `sqlalchemy==2.0.36` pinned (MLflow 2.17 is incompatible with SQLAlchemy 2.1).
+- `r2_score`-based selection on the test set (original code) removed.
+
+**M3: explainable AI**
+- `components/explainability.py`: SHAP for the selected model (TreeExplainer for
+  tree models, LinearExplainer for logistic regression with one-hot columns summed back
+  to the original feature, permutation explainer for AdaBoost). Global importance,
+  summary (beeswarm) plot, per-prediction explanations with top phishing and legitimate
+  factors. Tests check SHAP additivity (base value + contributions = model output) for
+  every model family.
+
 ## M1: Data engineering, data integrity and leakage prevention
 
 **Why:** the original pipeline split 11,055 rows of which 5,206 were exact duplicates, so
