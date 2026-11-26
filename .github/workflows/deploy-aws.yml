@@ -1,33 +1,17 @@
-name: workflow
+name: Deploy to AWS (manual)
 
+# Manual only: this workflow needs AWS secrets and a self-hosted runner, so it
+# never runs automatically. Start it from the Actions tab ("Run workflow").
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - 'README.md'
+  workflow_dispatch:
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
-  integration:
-    name: Continuous Integration
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v3
-
-      - name: Lint code
-        run: echo "Linting repository"
-
-      - name: Run unit tests
-        run: echo "Running unit tests"
-
   build-and-push-ecr-image:
     name: Continuous Delivery
-    needs: integration
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code

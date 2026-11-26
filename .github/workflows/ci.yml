@@ -1,0 +1,39 @@
+name: CI
+
+# Runs on every push and pull request. Needs no secrets and no AWS access.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint and test (Python 3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint (syntax errors and undefined names)
+        run: ruff check .
+
+      - name: Run tests
+        env:
+          DATA_SOURCE: csv
+        run: pytest

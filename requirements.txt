@@ -1,15 +1,16 @@
-python-dotenv
-pandas
-numpy
-pymongo
-certifi
-pymongo[srv]
-scikit-learn
-mlflow
-pyaml
-fastapi
-uvicorn
-python-multipart
-
-
-##-e .
+# Runtime dependencies (Python 3.11). Direct dependencies are pinned here;
+# the full resolved set (including transitive packages) is in requirements-lock.txt.
+numpy==1.26.4
+pandas==2.2.3
+scipy==1.14.1
+scikit-learn==1.5.2
+PyYAML==6.0.2
+python-dotenv==1.0.1
+mlflow==2.17.2
+fastapi==0.115.6
+uvicorn==0.32.1
+python-multipart==0.0.20
+jinja2==3.1.4
+# MongoDB is optional (DATA_SOURCE=mongo); kept installed so that mode works out of the box.
+pymongo==4.10.1
+certifi==2024.12.14

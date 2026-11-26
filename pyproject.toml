@@ -1,0 +1,21 @@
+# Tool configuration. Packaging and dependencies stay in setup.py and requirements*.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: runs the full training pipeline on a data sample (deselect with -m 'not slow')",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = [".venv", "Artifacts", "mlruns"]
+
+[tool.ruff.lint]
+# M0 baseline: fail only on real errors (syntax errors, undefined names).
+# Style rules will be tightened as modules are rewritten in later milestones.
+select = ["E9", "F63", "F7", "F82"]

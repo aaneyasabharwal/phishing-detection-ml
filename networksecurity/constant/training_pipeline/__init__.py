@@ -25,6 +25,9 @@ MODEL_FILE_NAME = "model.pkl"
 """
 Data Ingestion related constant start with DATA_INGESTION VAR NAME
 """
+# Data source for training: "csv" (default, the versioned file below) or "mongo" (needs MONGO_DB_URL).
+DATA_SOURCE: str = os.getenv("DATA_SOURCE", "csv").strip().lower()
+DATA_FILE_PATH: str = os.getenv("DATA_FILE_PATH", os.path.join("Network_Data", FILE_NAME))
 DATA_INGESTION_COLLECTION_NAME: str = "NetworkData"
 DATA_INGESTION_DATABASE_NAME: str = "NetworkSecurity"
 DATA_INGESTION_DIR_NAME: str = "data_ingestion"
@@ -70,4 +73,5 @@ MODEL_TRAINER_TRAINED_MODEL_NAME: str = "model.pkl"
 MODEL_TRAINER_EXPECTED_SCORE: float = 0.6
 MODEL_TRAINER_OVER_FIITING_UNDER_FITTING_THRESHOLD: float = 0.05
 
-TRAINING_BUCKET_NAME = os.getenv("TRAINING_BUCKET_NAME", "networksecurity-artifacts")
+# Optional: S3 sync after training only runs when this is set (AWS is manual/opt-in).
+TRAINING_BUCKET_NAME = os.getenv("TRAINING_BUCKET_NAME")
