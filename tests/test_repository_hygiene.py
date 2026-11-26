@@ -62,3 +62,48 @@ def test_aws_deploy_workflow_is_manual_only():
     workflow = _workflow("deploy-aws.yml")
     triggers = workflow.get("on", workflow.get(True))  # YAML 1.1 parses `on` as True
     assert set(triggers) == {"workflow_dispatch"}
+
+
+def test_ci_runs_real_checks_not_placeholders():
+    workflow = _workflow("ci.yml")
+    steps = [s for job in workflow["jobs"].values() for s in job["steps"]]
+    commands = " ".join(s.get("run", "") for s in steps)
+    for required in ("ruff check", "pytest -m unit", "pytest -m integration",
+                     'pytest -m "api or dashboard"', "pip wheel", "docker build", "curl"):
+        assert required in commands, required
+    for step in steps:  # no step that only prints a message
+        run = step.get("run", "").strip()
+        assert not (run.startswith("echo") and "\n" not in run), step
+    assert all(job["runs-on"] == "ubuntu-latest" for job in workflow["jobs"].values())
+
+
+def test_dockerfile_is_reproducible_and_safe():
+    text = (REPO_ROOT / "Dockerfile").read_text()
+    assert "FROM python:3.11-slim-bookworm" in text
+    assert "pip install -r requirements.txt" in text
+    assert "USER appuser" in text and "HEALTHCHECK" in text
+    assert "EXPOSE 8000" in text
+    copy_lines = [line for line in text.splitlines() if line.startswith("COPY")]
+    assert not any(".env" in line for line in copy_lines), "secrets must not be copied into the image"
+    ignored = (REPO_ROOT / ".dockerignore").read_text().split()
+    for entry in (".env", ".venv", "model_store", "mlflow.db", ".git"):
+        assert entry in ignored, entry
+
+
+def test_ports_are_consistent_across_app_docker_and_compose():
+    import app
+
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
+    assert "8000:8000" in compose["services"]["api"]["ports"]
+    assert "API_PORT=8000" in (REPO_ROOT / "Dockerfile").read_text()
+    assert '"API_PORT", "8000"' in (REPO_ROOT / "app.py").read_text()
+    assert "-p 8080:8000" in (REPO_ROOT / ".github" / "workflows" / "deploy-aws.yml").read_text()
+    assert app.app.title
+
+
+def test_every_test_module_is_assigned_to_a_ci_stage():
+    from conftest import _STAGES
+
+    modules = {p.stem for p in (REPO_ROOT / "tests").glob("test_*.py")}
+    assigned = set().union(*_STAGES.values())
+    assert modules == assigned

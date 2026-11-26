@@ -120,3 +120,22 @@ def sample_df(raw_df) -> pd.DataFrame:
         .apply(lambda g: g.sample(n=200, random_state=0))
         .reset_index(drop=True)
     )
+
+
+# Every test file belongs to exactly one CI stage (see .github/workflows/ci.yml).
+_STAGES = {
+    "unit": {"test_dataset", "test_validation", "test_data_pipeline", "test_drift", "test_ingestion",
+             "test_model_store", "test_repository_hygiene"},
+    "integration": {"test_model_training", "test_explainability", "test_retraining"},
+    "api": {"test_api"},
+    "dashboard": {"test_dashboard"},
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        module = Path(str(item.fspath)).stem
+        stage = next((s for s, files in _STAGES.items() if module in files), None)
+        if stage is None:
+            raise pytest.UsageError(f"{module}.py is not assigned to a CI stage in conftest.py")
+        item.add_marker(getattr(pytest.mark, stage))

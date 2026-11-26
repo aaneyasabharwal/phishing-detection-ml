@@ -2,6 +2,46 @@
 
 All work happens on the `feature/mlops-upgrade` branch. Each milestone is one local commit.
 
+## M5 + M6: Deployment, CI/CD and MLOps operations
+
+Committed together because the Docker smoke test in CI exercises the M6 admin and
+monitoring endpoints.
+
+**M5: deployment and CI/CD**
+- `Dockerfile`: `python:3.11-slim-bookworm`, pinned requirements, non-root user, API on
+  port 8000 (the original image ran port 8000 but was published as 8080), health check,
+  data (models, MLflow DB, reports, logs) in a mounted `/app/data` volume, not in the
+  image. No AWS CLI and no secrets in the image.
+- `.dockerignore`: keeps `.env`, `.venv`, `.git`, models and runtime data out.
+- `docker-compose.yml`: `api` and `dashboard` services sharing `./docker-data`; `trainer`
+  and `drift-check` one-off jobs.
+- `.github/workflows/ci.yml`: ruff, unit, integration, and API/dashboard tests as
+  separate steps, package (wheel) build, then a Docker job that builds the image, trains a
+  quick model inside it, starts the API container, sends a real prediction, checks that
+  admin endpoints reject requests without a key, and waits for the container to report
+  healthy. GitHub-hosted runners only; no secrets.
+- `.github/workflows/deploy-aws.yml`: still manual-only; current action versions,
+  `$GITHUB_OUTPUT` instead of the removed `set-output`, correct port mapping (8080 to 8000),
+  image tagged by commit, AWS keys no longer passed into the running container.
+- Tests are grouped by stage (`unit`, `integration`, `api`, `dashboard` markers); a test
+  fails if a new test file is not assigned to a stage.
+
+**M6: MLOps operations**
+- `pipeline/retrain.py`: controlled retraining, started only by an administrator (CLI or
+  API). Optional new labelled data is validated and added to the training split only;
+  rows that overlap the validation/test splits or contradict existing labels are dropped.
+  The candidate is compared with the champion on the same fixed test split; it is
+  promoted only if it passes every acceptance check.
+- `app.py` admin endpoints (header `X-API-Key`, compared in constant time; disabled with
+  503 unless `ADMIN_API_KEY` is set): `POST /admin/retrain` (background job, optional CSV
+  of new labelled data), `GET /admin/retrain/status`, `POST /admin/promote/{version}`
+  (approved or retired versions only), `POST /admin/reload`, `POST /admin/drift-check`.
+  Read-only monitoring: `GET /monitoring/drift/latest`, `GET /monitoring/predictions/summary`.
+  The old unauthenticated `GET /train` that overwrote the model is removed.
+- `monitoring/run_drift.py`: drift job for logged predictions or a CSV (exit code 2 on drift),
+  for cron or `docker compose run drift-check`.
+- `scripts/simulate_drift.py`: creates a batch named `SIMULATED_...` for demonstrations.
+
 ## M4: Prediction API and interactive dashboard
 
 - `app.py` (FastAPI, kept and rebuilt around an app factory):

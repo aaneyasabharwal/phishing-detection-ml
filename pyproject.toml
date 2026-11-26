@@ -5,7 +5,10 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra --strict-markers"
 markers = [
-    "slow: runs the full training pipeline on a data sample (deselect with -m 'not slow')",
+    "unit: fast tests of single components (no model training)",
+    "integration: train models, use the model store, MLflow, SHAP or retraining",
+    "api: FastAPI endpoint tests",
+    "dashboard: headless Streamlit page tests",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",

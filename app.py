@@ -10,12 +10,16 @@ string alone does not provide.
 from __future__ import annotations
 
 import io
+import json
 import os
+import secrets
+import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -25,6 +29,7 @@ from networksecurity.components.data_validation import DataValidationError
 from networksecurity.config import REPO_ROOT, Settings
 from networksecurity.logging.logger import get_logger
 from networksecurity.monitoring.prediction_log import PredictionLogger
+from networksecurity.registry.model_store import PromotionError
 from networksecurity.serving.model_service import ModelNotAvailable, ModelService
 from networksecurity.serving.schemas import (
     FEATURE_DESCRIPTIONS,
@@ -163,7 +168,111 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "model_version": results[0]["model_version"],
         })
 
+    # ------------------------------------------------------------ monitoring (read-only)
+    @app.get("/monitoring/predictions/summary", tags=["monitoring"])
+    async def predictions_summary():
+        return app.state.prediction_log.summary()
+
+    @app.get("/monitoring/drift/latest", tags=["monitoring"])
+    async def latest_drift():
+        path = settings.monitoring_dir / "drift_report_latest.json"
+        if not path.exists():
+            raise HTTPException(404, "No drift report yet")
+        report = json.loads(path.read_text(encoding="utf-8"))
+        return {k: report[k] for k in ("generated_at", "current_label", "current_rows", "reliable",
+                                       "summary", "alerts")}
+
+    # ------------------------------------------------------------ administration (protected)
+    def require_admin(x_api_key: str | None = Header(default=None)) -> None:
+        expected = settings.admin_api_key
+        if not expected:
+            raise HTTPException(503, "Administration is disabled: set the ADMIN_API_KEY "
+                                     "environment variable on the API server.")
+        if not x_api_key or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
+            raise HTTPException(401, "Missing or invalid X-API-Key header",
+                                headers={"WWW-Authenticate": "API-Key"})
+
+    admin = [Depends(require_admin)]
+    app.state.retrain_job = {"state": "idle"}
+    retrain_lock = threading.Lock()
+
+    def _retrain_worker(new_df: pd.DataFrame | None) -> None:
+        from networksecurity.pipeline.retrain import run_retraining
+
+        job = app.state.retrain_job
+        try:
+            result, stats = run_retraining(settings, new_data=new_df)
+            if result.promoted:
+                service().load()
+            job.update(state="succeeded", finished_at=_now(), new_data=stats,
+                       candidate_version=result.version, model=result.selected_model,
+                       promoted=result.promoted, gate=result.gate,
+                       test_metrics={k: result.test_metrics[k] for k in
+                                     ("f1", "recall", "precision", "roc_auc", "false_positive_rate")})
+        except Exception as exc:  # reported through the status endpoint
+            logger.exception("Retraining failed")
+            job.update(state="failed", finished_at=_now(), error=str(exc))
+        finally:
+            retrain_lock.release()
+
+    @app.post("/admin/retrain", tags=["administration"], status_code=202, dependencies=admin)
+    async def retrain(file: UploadFile | None = File(default=None,
+                                                     description="Optional CSV of NEW labelled "
+                                                                 "websites (30 features + Result)")):
+        """Start a controlled retraining run in the background. The new model is promoted
+        only if it passes the acceptance gate (including the comparison with the champion)."""
+        new_df = None
+        if file is not None:
+            content = await file.read(MAX_UPLOAD_BYTES + 1)
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(413, "File too large")
+            new_df = pd.read_csv(io.BytesIO(content))
+            from networksecurity.components.data_validation import validate_dataframe
+
+            validate_dataframe(new_df, service().schema).raise_if_invalid()
+        if not retrain_lock.acquire(blocking=False):
+            raise HTTPException(409, "A retraining run is already in progress")
+        app.state.retrain_job = {"state": "running", "started_at": _now(),
+                                 "with_new_data": new_df is not None}
+        threading.Thread(target=_retrain_worker, args=(new_df,), daemon=True).start()
+        return {"detail": "Retraining started", "status_url": "/admin/retrain/status"}
+
+    @app.get("/admin/retrain/status", tags=["administration"], dependencies=admin)
+    async def retrain_status():
+        return app.state.retrain_job
+
+    @app.post("/admin/promote/{version}", tags=["administration"], dependencies=admin)
+    async def promote(version: str):
+        """Promote an APPROVED version (or roll back to a retired former champion)."""
+        try:
+            service().store.promote(version, reason="manual promotion via API")
+        except PromotionError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        service().load()
+        return {"detail": f"{version} is now the champion", "model_version": service().version}
+
+    @app.post("/admin/reload", tags=["administration"], dependencies=admin)
+    async def reload_model():
+        loaded = service().load()
+        return {"model_loaded": loaded, "model_version": service().version}
+
+    @app.post("/admin/drift-check", tags=["administration"], dependencies=admin)
+    async def drift_check(limit: int | None = Query(None, ge=1)):
+        """Compare logged prediction inputs with the champion's training data."""
+        from networksecurity.monitoring.run_drift import run as run_drift
+
+        try:
+            report = run_drift(settings, limit=limit)
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {k: report[k] for k in ("generated_at", "current_label", "current_rows", "reliable",
+                                       "summary", "alerts")}
+
     return app
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 app = create_app()

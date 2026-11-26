@@ -1,6 +1,7 @@
 name: CI
 
-# Runs on every push and pull request. Needs no secrets and no AWS access.
+# Runs on every push and pull request, on GitHub-hosted runners.
+# Needs no secrets and no AWS access.
 on:
   push:
   pull_request:
@@ -8,9 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    name: Lint and test (Python 3.11)
+    name: Lint, tests and package build (Python 3.11)
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
@@ -29,11 +34,73 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+          pip check
 
-      - name: Lint (syntax errors and undefined names)
+      - name: Lint (ruff)
         run: ruff check .
 
-      - name: Run tests
-        env:
-          DATA_SOURCE: csv
-        run: pytest
+      - name: Unit tests
+        run: pytest -m unit
+
+      - name: Integration tests (training, model store, MLflow, SHAP, retraining)
+        run: pytest -m integration
+
+      - name: API and dashboard tests
+        run: pytest -m "api or dashboard"
+
+      - name: Package build
+        run: |
+          pip wheel . --no-deps --wheel-dir dist
+          ls dist
+
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t phishing-detection-ml:ci .
+
+      - name: Train a quick model inside the container
+        run: |
+          mkdir -p docker-data && chmod 777 docker-data
+          docker run --rm -v "$PWD/docker-data:/app/data" phishing-detection-ml:ci \
+            python main.py --profile quick
+
+      - name: Start the API container
+        run: |
+          docker run -d --name api -p 8000:8000 -v "$PWD/docker-data:/app/data" \
+            -e ADMIN_API_KEY=ci-only-key phishing-detection-ml:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8000/ready && break
+            sleep 2
+          done
+
+      - name: Smoke-test the running API
+        run: |
+          curl -fsS http://localhost:8000/health
+          curl -fsS http://localhost:8000/model/info > /dev/null
+          python3 - <<'PY'
+          import csv, json, urllib.request
+          row = next(csv.DictReader(open("valid_data/test.csv")))
+          body = json.dumps({k: int(v) for k, v in row.items()}).encode()
+          req = urllib.request.Request("http://localhost:8000/predict", body,
+                                       {"Content-Type": "application/json"})
+          result = json.load(urllib.request.urlopen(req))
+          print(result["prediction"], result["phishing_probability"])
+          assert result["prediction"] in {"phishing", "legitimate"}
+          PY
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/admin/reload)" = "401"
+
+      - name: Container health status
+        run: |
+          sleep 35
+          docker inspect --format '{{.State.Health.Status}}' api
+          test "$(docker inspect --format '{{.State.Health.Status}}' api)" = "healthy"
+
+      - name: Logs on failure
+        if: failure()
+        run: docker logs api || true
