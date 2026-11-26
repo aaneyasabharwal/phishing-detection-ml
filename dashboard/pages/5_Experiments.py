@@ -82,7 +82,10 @@ if experiment is not None:
                      hide_index=True, use_container_width=True)
 
     try:
-        reg_versions = client.search_model_versions(f"name='{SETTINGS.registered_model_name}'")
+        # search_model_versions does not return aliases in MLflow 2.x; fetch each version.
+        reg_versions = [client.get_model_version(SETTINGS.registered_model_name, v.version)
+                        for v in client.search_model_versions(
+                            f"name='{SETTINGS.registered_model_name}'")]
         st.markdown("**MLflow model registry**")
         st.dataframe(pd.DataFrame([{"version": v.version, "aliases": ", ".join(v.aliases),
                                     "approval": v.tags.get("approval_status"),

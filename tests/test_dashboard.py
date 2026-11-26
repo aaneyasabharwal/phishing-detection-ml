@@ -95,4 +95,9 @@ def test_monitoring_page_runs_a_simulated_drift_check(dashboard_env):
 def test_experiments_page(dashboard_env):
     at = _run("pages/5_Experiments.py")
     assert any("Model versions" in s.value for s in at.subheader)
-    assert len(at.dataframe) >= 2
+    frames = [d.value for d in at.dataframe]
+    runs = next(f for f in frames if "run id" in f.columns and "trigger" in f.columns)
+    assert len(runs) >= 1, "MLflow runs table is empty"
+    registry = next(f for f in frames if "aliases" in f.columns)
+    if dashboard_env.model_store_dir.joinpath("registry.json").exists():
+        assert "champion" in " ".join(registry["aliases"])

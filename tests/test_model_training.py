@@ -168,6 +168,8 @@ def test_mlflow_run_and_registered_version(trained_env):
     settings, result = trained_env
     client = MlflowClient(tracking_uri=settings.mlflow_tracking_uri)
     run = client.get_run(result.mlflow_run_id)
+    experiment = client.get_experiment(run.info.experiment_id)
+    assert experiment.name == settings.mlflow_experiment  # not MLflow's "Default"
     assert run.data.tags["model_version"] == result.version
     assert "test_f1" in run.data.metrics and "cv_f1" in run.data.metrics
     children = client.search_runs([run.info.experiment_id],

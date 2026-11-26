@@ -40,7 +40,7 @@ FEATURE_DESCRIPTIONS = {
     "HTTPS_token": "'https' appears inside the domain name",
     "Request_URL": "Share of objects (images, scripts) loaded from other domains",
     "URL_of_Anchor": "Share of links pointing to other domains or nowhere",
-    "Links_in_tags": "Share of <meta>/<script>/<link> tags pointing elsewhere",
+    "Links_in_tags": "Share of meta, script and link tags pointing to other domains",
     "SFH": "Form handler is empty, 'about:blank' or another domain",
     "Submitting_to_email": "Form submits to an e-mail address (mailto:)",
     "Abnormal_URL": "Host name not found in the WHOIS record",

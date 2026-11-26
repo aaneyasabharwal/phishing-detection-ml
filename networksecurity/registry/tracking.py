@@ -48,13 +48,16 @@ def setup_mlflow(settings: Settings) -> str:
     mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     experiment = mlflow.get_experiment_by_name(settings.mlflow_experiment)
     if experiment is not None:
-        return experiment.experiment_id
-    artifact_root = (settings.artifacts_dir.parent / "mlartifacts").resolve()
-    if settings.mlflow_tracking_uri.startswith("sqlite:///"):
-        db_path = Path(settings.mlflow_tracking_uri.removeprefix("sqlite:///"))
-        artifact_root = (db_path.parent / "mlartifacts").resolve()
-    return mlflow.create_experiment(settings.mlflow_experiment,
-                                    artifact_location=artifact_root.as_uri())
+        experiment_id = experiment.experiment_id
+    else:
+        artifact_root = (settings.artifacts_dir.parent / "mlartifacts").resolve()
+        if settings.mlflow_tracking_uri.startswith("sqlite:///"):
+            db_path = Path(settings.mlflow_tracking_uri.removeprefix("sqlite:///"))
+            artifact_root = (db_path.parent / "mlartifacts").resolve()
+        experiment_id = mlflow.create_experiment(settings.mlflow_experiment,
+                                                 artifact_location=artifact_root.as_uri())
+    mlflow.set_experiment(experiment_id=experiment_id)  # runs go here, not to "Default"
+    return experiment_id
 
 
 def log_candidate_run(result, parent_tags: dict[str, str]) -> None:

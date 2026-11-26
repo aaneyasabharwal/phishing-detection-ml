@@ -1,85 +1,211 @@
-# Network Security: Phishing Website Detection
+# Intelligent Phishing Website Detection Using Machine Learning and MLOps
 
-A machine learning project that classifies websites as **phishing** or **legitimate** from 30 URL and page features (for example `having_IP_Address`, `SSLfinal_State`, `URL_Length`, `HTTPS_token`).
+Classifies a website as **phishing** or **legitimate** from 30 security indicators, explains
+every decision with SHAP, and runs on an MLOps pipeline: versioned models behind an
+acceptance gate, MLflow tracking, drift monitoring and controlled retraining, served by a
+FastAPI service and a Streamlit dashboard, packaged with Docker and tested in CI.
 
-## What it does
+![Dashboard home](docs/screenshots/01_home.jpg)
 
-The project is a full ML pipeline, from data ingestion to a deployed prediction API:
+## Results (untouched test split, 1,145 unique websites)
 
-1. **Data ingestion**: reads the phishing dataset from the local CSV (or optionally MongoDB) and splits it into train and test sets.
-2. **Data validation**: checks the columns against `data_schema/schema.yaml` and writes a data drift report.
-3. **Data transformation**: fills missing values with a KNN imputer and saves the preprocessor.
-4. **Model training**: compares Random Forest, Decision Tree, Gradient Boosting, Logistic Regression and AdaBoost with hyperparameter search, then keeps the best model.
-5. **Evaluation and tracking**: logs F1, precision and recall to MLflow.
-6. **Serving**: a FastAPI app with `/train` and `/predict` (CSV upload) endpoints.
+| Model | Accuracy | Precision | Recall | F1 | ROC-AUC | PR-AUC | False-positive rate |
+|---|---|---|---|---|---|---|---|
+| Random Forest, calibrated | 0.9624 | 0.9692 | 0.9577 | **0.9634** | 0.9947 | 0.9951 | 3.25% |
 
-## Project structure
+Phishing is the positive class. The model was **selected by 5-fold cross-validation on the
+training split only** (Random Forest CV F1 0.9629 ± 0.0028, Gradient Boosting 0.9616 ± 0.0037,
+Logistic Regression 0.9481, AdaBoost 0.9460, Decision Tree 0.9451, no-skill baseline 0.6813),
+calibrated on the validation split, and evaluated once on the test split. Full results:
+[project report](docs/project_report.md), `reports/`.
+
+## Features
+
+- **Data integrity:** schema validation with actionable errors; removal of 5,206 duplicate rows
+  and 64 label-conflicting feature vectors before splitting; stratified 60/20/20 split with a
+  hard leakage check.
+- **Machine learning:** five algorithms plus a baseline, `GridSearchCV` with stratified 5-fold
+  CV, selection on CV F1, sigmoid probability calibration, threshold analysis.
+- **Evaluation:** accuracy, precision, recall, F1, ROC-AUC, PR-AUC, false-positive rate, Brier
+  score, confusion matrix, ROC/PR/calibration curves, classification report.
+- **Explainable AI:** SHAP global importance, summary plot and per-prediction explanations
+  for the selected model.
+- **Serving:** FastAPI with typed validation of all 30 indicators; single, batch and CSV
+  prediction; Streamlit dashboard with six pages.
+- **MLOps:** MLflow runs and model registry, versioned model store with an acceptance gate and
+  audit trail, prediction log, PSI/chi-square drift monitoring, administrator-controlled
+  retraining, protected admin endpoints.
+- **Delivery:** Docker image, docker compose, GitHub Actions CI with a container smoke test,
+  optional manual AWS deployment.
+
+> **Input scope.** The model needs the 30 indicator values of the UCI dataset, several of which
+> come from WHOIS, traffic rankings and the page's HTML. It does **not** analyse a raw URL on
+> its own.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    DATA[("CSV / MongoDB")] --> TRAIN["Training pipeline<br/>validate · clean · split · CV · calibrate · test · SHAP"]
+    TRAIN --> STORE[("Model store<br/>+ acceptance gate")] & MLF[("MLflow")] & REP[("reports/")]
+    STORE -->|champion| API["FastAPI :8000"]
+    DASH["Streamlit :8501"] --> API
+    DASH --> REP & MLF
+    API --> LOG[("prediction log")] --> DRIFT["drift monitor"]
+    ADMIN(("admin + API key")) -->|retrain · promote| API
+```
+
+More diagrams (data pipeline, training, deployment, MLOps life cycle):
+[docs/architecture.md](docs/architecture.md).
+
+## Technologies
+
+Python 3.11 · pandas · NumPy · scikit-learn · SHAP · MLflow · FastAPI · Pydantic · Streamlit ·
+Altair · Matplotlib · pytest · ruff · Docker · GitHub Actions. MongoDB and AWS are optional.
+
+## Repository structure
 
 ```
+app.py                      FastAPI application
+main.py                     training entry point
+config/params.yaml          seed, split sizes, grids, thresholds
+data_schema/schema.yaml     30 indicators, allowed codes, label mapping
+Network_Data/               raw dataset (never modified)
 networksecurity/
-  components/   ingestion, validation, transformation, model trainer
-  pipeline/     training pipeline that runs every step
-  entity/       config and artifact classes
-  utils/        helpers for saving/loading objects and metrics
-  cloud/        optional S3 sync
-data_schema/    expected columns of the dataset
-Network_Data/   raw phishing dataset (CSV)
-tests/          automated tests (pytest)
-scripts/        baseline and utility scripts
-reports/        recorded results (baseline_before.json)
-final_model/    model + preprocessor used by the API (created by training, not committed)
-app.py          FastAPI app
-main.py         runs the training pipeline from the command line
-push_data.py    loads the CSV into MongoDB
+  config.py                 paths and settings from environment variables
+  components/               ingestion, validation, data quality, split, preprocessing,
+                            model trainer, evaluation, explainability
+  pipeline/                 data_pipeline, training_pipeline, retrain
+  registry/                 model_store (versions, gate, promotion), tracking (MLflow)
+  monitoring/               drift (PSI, chi-square), prediction_log, run_drift
+  serving/                  model_service, request/response schemas
+dashboard/                  Streamlit app (Home + 5 pages)
+reports/                    metrics, figures, SHAP and data-quality reports
+scripts/simulate_drift.py   SIMULATED drift batches for demonstrations
+tests/                      unit, integration, API and dashboard tests
+docs/                       report, architecture, viva guide, screenshots
+Dockerfile, docker-compose.yml, .github/workflows/
 ```
 
-## Setup
+## Setup (Python 3.11)
 
-Requires **Python 3.11**.
-
-```bash
-py -3.11 -m venv .venv          # Windows   (macOS/Linux: python3.11 -m venv .venv)
-.venv\Scriptsctivate          # Windows   (macOS/Linux: source .venv/bin/activate)
+```powershell
+py -3.11 -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
 ```
 
-`requirements.txt` pins the runtime dependencies and `requirements-dev.txt` adds the test tools. `requirements-lock.txt` records the exact environment used for the baseline.
+macOS/Linux: `python3.11 -m venv .venv && source .venv/bin/activate`.
+`requirements.txt` pins runtime dependencies, `requirements-dev.txt` adds test tools, and
+`requirements-lock.txt` records the exact environment used to produce the results.
 
-Configuration is optional. Copy `.env.example` to `.env` to change it. By default training reads the local CSV (`DATA_SOURCE=csv`). To train from MongoDB instead, set `DATA_SOURCE=mongo` and `MONGO_DB_URL`.
-
-## Usage
-
-```bash
-python main.py        # run the training pipeline (reads Network_Data/phisingData.csv)
-python app.py         # start the API at http://localhost:8000/docs (train first: it serves final_model/)
-```
-
-Upload `valid_data/test.csv` to `/predict` to see predictions as a table.
-
-Experiment runs are stored in `./mlruns`. View them with `mlflow ui`.
-
-Optional MongoDB mode: `python push_data.py` loads the CSV into your MongoDB collection once; then train with `DATA_SOURCE=mongo`.
-
-## Tests
-
-```bash
-pytest                  # full suite (about 1 minute)
-pytest -m "not slow"    # skip the end-to-end training test
-ruff check .
-```
-
-Tests marked `xfail` document known issues from the project audit. They are expected to fail until the milestone that fixes them, and turn into ordinary passing tests afterwards.
-
-## Baseline
-
-`python scripts/run_baseline.py` runs the original pipeline with a fixed seed and writes `reports/baseline_before.json`. These "before" numbers come from the original methodology (random split before de-duplication, model chosen on the test set) and are kept only for comparison with the improved pipeline.
-
-## Deployment (optional, manual)
-
-The CI workflow (`.github/workflows/ci.yml`) lints and tests every push and needs no secrets.
-
-AWS deployment (`.github/workflows/deploy-aws.yml`) only runs when started by hand from the GitHub Actions tab. It needs these repository secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ECR_LOGIN_URI`, `ECR_REPOSITORY_NAME`, and a self-hosted runner. After training, artifacts are synced to S3 only if `TRAINING_BUCKET_NAME` is set.
+Configuration is optional: copy `.env.example` to `.env` to change it. Training reads the
+local CSV by default; to use MongoDB set `DATA_SOURCE=mongo` and `MONGO_DB_URL`.
 
 ## Dataset
 
-UCI Machine Learning Repository, *Phishing Websites* (R. Mohammad, F. Thabtah, L. McCluskey), licensed CC BY 4.0. 11,055 websites, 30 features coded -1 / 0 / 1, label `Result` (1 = legitimate, -1 = phishing).
+UCI Machine Learning Repository, *Phishing Websites*, R. Mohammad and L. McCluskey (2012),
+https://doi.org/10.24432/C51W2X, licensed CC BY 4.0. 11,055 websites, 30 indicators coded
+−1 (phishing sign), 0 (suspicious), 1 (legitimate sign); label `Result` (−1 phishing,
+1 legitimate; encoded here as phishing = 1). Data-quality report: `reports/data_quality.md`.
+
+## Training and evaluation
+
+```powershell
+python main.py                                       # full grids, about 2 minutes
+python main.py --profile quick                       # tiny grids, for a smoke run
+python -m networksecurity.pipeline.data_pipeline     # data-quality report + EDA figures
+```
+
+Training writes a new version to `model_store/`, logs to MLflow (`mlflow.db`), refreshes
+`reports/`, and promotes the version to champion only if it passes the acceptance gate.
+
+## API
+
+```powershell
+uvicorn app:app --port 8000
+```
+
+Interactive docs: http://localhost:8000/docs
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /predict` | One website (30 fields) → label, calibrated probability, SHAP explanation |
+| `POST /predict/batch` | Up to 1,000 websites |
+| `POST /predict/file` | CSV upload → HTML table or JSON |
+| `GET /model/info`, `GET /model/schema` | Served model and its metrics; indicator definitions |
+| `GET /health`, `GET /ready` | Liveness; readiness (503 until a model is loaded) |
+| `GET /monitoring/drift/latest`, `GET /monitoring/predictions/summary` | Monitoring |
+| `POST /admin/retrain`, `GET /admin/retrain/status`, `POST /admin/promote/{version}`, `POST /admin/reload`, `POST /admin/drift-check` | Admin; need header `X-API-Key` = `ADMIN_API_KEY` |
+
+Example: score the CSV of sample websites:
+
+```powershell
+curl.exe -F "file=@valid_data/test.csv" "http://localhost:8000/predict/file?format=json"
+```
+
+## Dashboard
+
+```powershell
+streamlit run dashboard/Home.py
+```
+
+Open http://localhost:8501. Set `API_URL` if the API is not at `http://localhost:8000`.
+
+| Detect | Explainability |
+|---|---|
+| ![Detect](docs/screenshots/02_detect.jpg) | ![Explainability](docs/screenshots/05_explainability.jpg) |
+| **Performance** | **Monitoring (simulated drift demo)** |
+| ![Performance](docs/screenshots/04_performance_curves.jpg) | ![Monitoring](docs/screenshots/07_monitoring_simulated.jpg) |
+
+## MLflow
+
+```powershell
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
+Open http://localhost:5000: experiment `phishing-detection`, registered model
+`phishing-detector` (alias `champion` = served version).
+
+## Monitoring and retraining
+
+```powershell
+python -m networksecurity.monitoring.run_drift                          # logged API inputs
+python scripts/simulate_drift.py                                        # SIMULATED demo batch
+python -m networksecurity.monitoring.run_drift --csv monitoring/SIMULATED_drift_batch.csv
+python -m networksecurity.pipeline.retrain --new-data new_labelled.csv  # controlled retraining
+```
+
+The drift job exits with code 2 when it raises a dataset alert. Retraining never runs
+automatically, and a new model replaces the champion only if it passes the acceptance gate.
+
+## Docker
+
+```powershell
+docker compose build
+docker compose run --rm trainer          # train into ./docker-data
+docker compose up -d api dashboard       # API :8000, dashboard :8501
+```
+
+Put `ADMIN_API_KEY=...` in a `.env` file next to `docker-compose.yml` to enable admin
+endpoints. The image contains no models or secrets; data lives in `./docker-data`.
+
+## Testing
+
+```powershell
+pytest                       # whole suite
+pytest -m unit               # fast component tests
+pytest -m integration        # training, MLflow, SHAP, retraining
+pytest -m "api or dashboard"
+ruff check .
+```
+
+CI (`.github/workflows/ci.yml`) runs the same stages on every push, builds the wheel, and
+builds and smoke-tests the Docker image. AWS deployment (`deploy-aws.yml`) is manual only.
+
+## Documentation
+
+- [Project report](docs/project_report.md): methodology, results, limitations, references
+- [Architecture](docs/architecture.md): diagrams and module map
+- [Viva guide](docs/viva_guide.md): explanations and 48 questions with answers
+- [Changelog](CHANGELOG.md)

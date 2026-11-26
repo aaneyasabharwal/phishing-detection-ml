@@ -2,6 +2,23 @@
 
 All work happens on the `feature/mlops-upgrade` branch. Each milestone is one local commit.
 
+## M7: Documentation, verification and final fixes
+
+- `docs/project_report.md`: academic report (21 sections) using only results produced by
+  this code; `docs/architecture.md`: five Mermaid diagrams and a module map;
+  `docs/viva_guide.md`: explanations and 48 questions with answers; `docs/screenshots/`:
+  nine screenshots of the running dashboard and API; README rewritten.
+- Fixed during final verification:
+  - MLflow runs were logged to the "Default" experiment because the configured
+    experiment was created but never selected (`tracking.setup_mlflow` now calls
+    `mlflow.set_experiment`); a test now checks the experiment name.
+  - The Experiments page did not show the `champion` alias (`search_model_versions`
+    does not return aliases in MLflow 2.x).
+  - A feature description containing HTML tags rendered incorrectly; chart ordering, axis
+    padding and label clipping on the Performance and Monitoring pages.
+- Final full training run from a clean state (identical metrics to the earlier runs).
+- `requirements-lock.txt` regenerated for the final environment; `docker-data/` ignored.
+
 ## M5 + M6: Deployment, CI/CD and MLOps operations
 
 Committed together because the Docker smoke test in CI exercises the M6 admin and

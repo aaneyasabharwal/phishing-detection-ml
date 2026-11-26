@@ -56,16 +56,20 @@ show = table[["model", "cv_f1_mean", "cv_f1_std", "cv_recall_mean", "cv_precisio
 st.dataframe(show.style.format(precision=4).highlight_max(subset=["F1", "ROC-AUC"], color="#1c3a63"),
              hide_index=True, use_container_width=True)
 
-chart_df = table[table["eligible"]].copy()
+chart_df = table[table["eligible"]].sort_values("cv_f1_mean", ascending=False).copy()
+order = list(chart_df["model"])
+lo = float((chart_df["cv_f1_mean"] - chart_df["cv_f1_std"]).min()) - 0.003
+hi = float((chart_df["cv_f1_mean"] + chart_df["cv_f1_std"]).max()) + 0.003
 points = alt.Chart(chart_df).mark_point(filled=True, size=90, color=LEGITIMATE).encode(
-    x=alt.X("cv_f1_mean:Q", title="Mean CV F1 (phishing) ± 1 std", scale=alt.Scale(zero=False)),
-    y=alt.Y("model:N", sort="-x", title=None),
+    x=alt.X("cv_f1_mean:Q", title="Mean CV F1 (phishing) ± 1 std",
+            scale=alt.Scale(domain=[lo, hi], zero=False)),
+    y=alt.Y("model:N", sort=order, title=None),
     tooltip=[alt.Tooltip("model:N"), alt.Tooltip("cv_f1_mean:Q", format=".4f", title="F1"),
              alt.Tooltip("cv_f1_std:Q", format=".4f", title="std"),
              alt.Tooltip("cv_roc_auc_mean:Q", format=".4f", title="ROC-AUC")])
 bars = alt.Chart(chart_df).transform_calculate(
     lo="datum.cv_f1_mean - datum.cv_f1_std", hi="datum.cv_f1_mean + datum.cv_f1_std"
-).mark_rule(color=LEGITIMATE, strokeWidth=2).encode(x="lo:Q", x2="hi:Q", y=alt.Y("model:N", sort="-x"))
+).mark_rule(color=LEGITIMATE, strokeWidth=2).encode(x="lo:Q", x2="hi:Q", y=alt.Y("model:N", sort=order))
 st.altair_chart((bars + points).properties(height=230), use_container_width=True, theme=None)
 best = chart_df.iloc[0]
 runner = chart_df.iloc[1]

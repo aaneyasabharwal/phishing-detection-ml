@@ -141,10 +141,11 @@ if result:
                             [{"code": k, "share": v, "data": "current"}
                              for k, v in f["current_proportions"].items()])
         st.altair_chart(alt.Chart(comp).mark_bar().encode(
-            x=alt.X("code:N", title=f"{feature} code"), xOffset="data:N",
-            y=alt.Y("share:Q", axis=alt.Axis(format="%"), title="Share of rows"),
+            x=alt.X("code:N", title=f"{feature} code", axis=alt.Axis(labelAngle=0)), xOffset="data:N",
+            y=alt.Y("share:Q", axis=alt.Axis(format=".0%", labelPadding=4), title="Share of rows"),
             color=alt.Color("data:N", title=None),
-            tooltip=["data:N", "code:N", alt.Tooltip("share:Q", format=".1%")]).properties(height=330),
+            tooltip=["data:N", "code:N", alt.Tooltip("share:Q", format=".1%")]).properties(
+                height=330, padding={"left": 12, "top": 4, "right": 4, "bottom": 4}),
             use_container_width=True, theme=None)
     with st.expander("All indicators"):
         st.dataframe(df.drop(columns=["status label"]), hide_index=True, use_container_width=True)

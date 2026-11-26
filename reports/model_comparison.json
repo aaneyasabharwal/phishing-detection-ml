@@ -21,9 +21,9 @@
     "cv_fpr_std": 0.0104,
     "train_f1_mean": 1.0,
     "overfit_gap_f1": 0.0371,
-    "search_seconds": 55.5,
-    "refit_seconds": 0.504,
-    "inference_ms_per_1000_rows": 22.101,
+    "search_seconds": 50.04,
+    "refit_seconds": 0.486,
+    "inference_ms_per_1000_rows": 20.075,
     "best_params": {
       "class_weight": null,
       "max_depth": 20,
@@ -54,9 +54,9 @@
     "cv_fpr_std": 0.009,
     "train_f1_mean": 0.992,
     "overfit_gap_f1": 0.0305,
-    "search_seconds": 39.47,
-    "refit_seconds": 0.942,
-    "inference_ms_per_1000_rows": 6.168,
+    "search_seconds": 36.14,
+    "refit_seconds": 1.055,
+    "inference_ms_per_1000_rows": 5.242,
     "best_params": {
       "learning_rate": 0.1,
       "max_depth": 4,
@@ -86,9 +86,9 @@
     "cv_fpr_std": 0.0073,
     "train_f1_mean": 0.951,
     "overfit_gap_f1": 0.0028,
-    "search_seconds": 5.53,
+    "search_seconds": 3.15,
     "refit_seconds": 0.038,
-    "inference_ms_per_1000_rows": 5.571,
+    "inference_ms_per_1000_rows": 3.697,
     "best_params": {
       "C": 1.0,
       "class_weight": "balanced"
@@ -116,9 +116,9 @@
     "cv_fpr_std": 0.0062,
     "train_f1_mean": 0.948,
     "overfit_gap_f1": 0.002,
-    "search_seconds": 9.63,
-    "refit_seconds": 1.446,
-    "inference_ms_per_1000_rows": 46.018,
+    "search_seconds": 8.13,
+    "refit_seconds": 0.893,
+    "inference_ms_per_1000_rows": 52.799,
     "best_params": {
       "learning_rate": 1.0,
       "n_estimators": 400
@@ -146,9 +146,9 @@
     "cv_fpr_std": 0.0161,
     "train_f1_mean": 0.9871,
     "overfit_gap_f1": 0.042,
-    "search_seconds": 2.22,
-    "refit_seconds": 0.01,
-    "inference_ms_per_1000_rows": 1.815,
+    "search_seconds": 2.02,
+    "refit_seconds": 0.0,
+    "inference_ms_per_1000_rows": 1.139,
     "best_params": {
       "class_weight": "balanced",
       "criterion": "gini",
@@ -178,9 +178,9 @@
     "cv_fpr_std": 0.0,
     "train_f1_mean": 0.6813,
     "overfit_gap_f1": 0.0,
-    "search_seconds": 3.9,
-    "refit_seconds": 0.002,
-    "inference_ms_per_1000_rows": 1.213,
+    "search_seconds": 3.93,
+    "refit_seconds": 0.004,
+    "inference_ms_per_1000_rows": 0.639,
     "best_params": {}
   }
 ]

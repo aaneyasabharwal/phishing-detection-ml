@@ -29,3 +29,6 @@ mlflow.db
 mlartifacts/
 /monitoring/
 .streamlit/secrets.toml
+
+# Docker compose data volume
+docker-data/
