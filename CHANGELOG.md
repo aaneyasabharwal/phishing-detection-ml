@@ -2,6 +2,33 @@
 
 All work happens on the `feature/mlops-upgrade` branch. Each milestone is one local commit.
 
+## M4: Prediction API and interactive dashboard
+
+- `app.py` (FastAPI, kept and rebuilt around an app factory):
+  `GET /health`, `GET /ready` (503 until a model is loaded), `GET /model/info`,
+  `GET /model/schema`, `POST /predict` (one website, with SHAP explanation),
+  `POST /predict/batch` (up to 1,000), `POST /predict/file` (CSV upload; HTML table as in
+  the original app, or JSON). The original `GET /` redirect to `/docs` is kept.
+- `serving/schemas.py`: request models generated from the schema; every indicator is a
+  `Literal` of its allowed codes and extra fields are forbidden, so invalid input gets a
+  422 with the exact field. CSV uploads get every problem listed (missing, unexpected
+  and invalid columns).
+- `serving/model_service.py`: loads the champion once; checks the model's feature list
+  against the schema; the same validated, ordered features as in training.
+- `monitoring/prediction_log.py`: JSON Lines log of each prediction (time, random request
+  id, model version, the 30 codes, prediction, probability). No IPs, URLs or personal data.
+- CORS restricted to the dashboard origins (configurable with `CORS_ORIGINS`).
+- MongoDB no longer touched by the API (it was connected at import but never used).
+- `dashboard/` (Streamlit, dark navy theme): Home, Detect (30-indicator form with dataset
+  examples, calibrated probability, SHAP reasons, batch CSV), Performance, Explainability,
+  Monitoring (drift checks on logged predictions, uploads or clearly labelled simulated
+  data) and Experiments (model versions, gate results, audit trail, MLflow runs and
+  registry). Chart colours use a palette validated for colour-vision deficiency.
+- Training now also writes the data-quality report, the per-version drift reference
+  profile and per-row SHAP values for the interactive summary chart.
+- Tests: 18 API tests (validation, exact agreement with the saved model, logging, CORS)
+  and 6 headless dashboard tests (Streamlit AppTest, including an end-to-end prediction).
+
 ## M2 + M3: Model experimentation, evaluation and explainable AI
 
 Committed together because global SHAP explanations are produced inside the training

@@ -201,6 +201,8 @@ def write_global_reports(shap_global: dict[str, Any], reports_dir: Path) -> dict
     figures = reports_dir / "figures" / "explainability"
     summary = {k: v for k, v in shap_global.items() if k != "values"}
     write_json(reports_dir / "shap_global.json", summary)
+    write_json(reports_dir / "shap_values.json", {
+        "output_units": shap_global["output_units"], "values": shap_global["values"]})
     return {
         "shap_importance": str(plot_importance(shap_global, figures / "shap_importance.png")),
         "shap_summary": str(plot_summary(shap_global, figures / "shap_summary.png")),

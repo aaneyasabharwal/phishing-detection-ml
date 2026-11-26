@@ -239,13 +239,8 @@ def write_data_quality_markdown(report: dict[str, Any], path: Path) -> Path:
     return path
 
 
-def main() -> None:
-    settings = Settings.from_env()
-    params = load_params(settings.params_path)
-    raw_df = DataIngestion(settings).load_dataframe()
-    data = prepare_data(settings, params, raw_df=raw_df)
-
-    report = {
+def data_quality_report(data: PreparedData, params: dict[str, Any]) -> dict[str, Any]:
+    return {
         "dataset": "UCI Phishing Websites (Mohammad, Thabtah & McCluskey), CC BY 4.0",
         "seed": params["seed"],
         **data.summary(),
@@ -253,11 +248,23 @@ def main() -> None:
         "top_correlated": top_correlated_features(data.profile, n=10),
         "profile": data.profile,
     }
-    reports = settings.reports_dir
-    write_json(reports / "data_quality.json", report)
-    write_data_quality_markdown(report, reports / "data_quality.md")
-    figures = write_eda_figures(raw_df, data, reports / "figures" / "eda")
-    logger.info("Wrote data-quality report and %d EDA figures to %s", len(figures), reports)
+
+
+def write_data_quality(report: dict[str, Any], reports_dir: Path) -> list[Path]:
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    return [write_json(reports_dir / "data_quality.json", report),
+            write_data_quality_markdown(report, reports_dir / "data_quality.md")]
+
+
+def main() -> None:
+    settings = Settings.from_env()
+    params = load_params(settings.params_path)
+    raw_df = DataIngestion(settings).load_dataframe()
+    data = prepare_data(settings, params, raw_df=raw_df)
+    write_data_quality(data_quality_report(data, params), settings.reports_dir)
+    figures = write_eda_figures(raw_df, data, settings.reports_dir / "figures" / "eda")
+    logger.info("Wrote data-quality report and %d EDA figures to %s", len(figures),
+                settings.reports_dir)
     print(f"Clean rows: {data.cleaning.clean_rows}  split: {data.split.sizes()}")
 
 

@@ -1,0 +1,98 @@
+"""Dashboard pages render without errors against a trained model (headless AppTest).
+
+API calls made by the dashboard (`requests`) are routed to an in-process FastAPI
+TestClient, so the Detect page performs a real prediction end to end.
+"""
+import sys
+from dataclasses import replace
+
+import pytest
+import requests
+from fastapi.testclient import TestClient
+from streamlit.testing.v1 import AppTest
+
+from conftest import REPO_ROOT
+
+DASHBOARD = REPO_ROOT / "dashboard"
+
+
+@pytest.fixture
+def dashboard_env(trained_env, tmp_path, monkeypatch):
+    from app import create_app
+
+    settings, _ = trained_env
+    settings = replace(settings, monitoring_dir=tmp_path / "monitoring")
+    env = {
+        "REPORTS_DIR": settings.reports_dir, "MODEL_STORE_DIR": settings.model_store_dir,
+        "MONITORING_DIR": settings.monitoring_dir, "MLFLOW_TRACKING_URI": settings.mlflow_tracking_uri,
+        "API_URL": "http://testserver",
+    }
+    for key, value in env.items():
+        monkeypatch.setenv(key, str(value))
+    monkeypatch.syspath_prepend(str(DASHBOARD))
+    sys.modules.pop("common", None)  # re-read settings from the environment
+
+    client = TestClient(create_app(settings))
+    client.__enter__()
+
+    def fake_request(method, url, timeout=None, **kwargs):
+        return client.request(method, url.replace("http://testserver", ""), **kwargs)
+
+    monkeypatch.setattr(requests, "request", fake_request)
+    monkeypatch.setattr(requests, "get", lambda url, timeout=None, **kw: fake_request("GET", url, **kw))
+    yield settings
+    client.__exit__(None, None, None)
+    sys.modules.pop("common", None)
+
+
+def _run(page: str) -> AppTest:
+    at = AppTest.from_file(str(DASHBOARD / page), default_timeout=120)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    return at
+
+
+def test_home_page(dashboard_env):
+    at = _run("Home.py")
+    text = " ".join(m.value for m in at.markdown)
+    assert "PhishGuard ML" in at.title[0].value
+    assert "F1-score" in text and "Clean unique rows" in text
+
+
+def test_detect_page_predicts_and_explains(dashboard_env):
+    at = _run("pages/1_Detect.py")
+    at.button[1].click().run()          # "Phishing example"
+    submit = next(b for b in at.button if b.label == "Analyse website")
+    submit.click().run()
+    assert not at.exception
+    verdict = " ".join(m.value for m in at.markdown)
+    assert "Likely" in verdict and "Calibrated probability of phishing" in verdict
+    assert "Top signs of phishing" in verdict
+
+
+def test_performance_page(dashboard_env):
+    at = _run("pages/2_Performance.py")
+    assert any("Final model" in s.value for s in at.subheader)
+    at.radio[0].set_value("All tuned candidates on the validation split").run()
+    assert not at.exception
+
+
+def test_explainability_page(dashboard_env):
+    at = _run("pages/3_Explainability.py")
+    assert any("Explain a single prediction" in s.value for s in at.subheader)
+
+
+def test_monitoring_page_runs_a_simulated_drift_check(dashboard_env):
+    at = _run("pages/4_Monitoring.py")
+    at.radio[0].set_value("Simulated drift (demonstration only)").run()
+    next(b for b in at.button if b.label == "Run drift check").click().run()
+    assert not at.exception
+    page_text = " ".join(m.value for m in at.markdown)
+    assert "Dataset drift detected" in page_text or "Some indicators shifted" in page_text
+    assert (dashboard_env.monitoring_dir / "drift_history.jsonl").exists()
+
+
+def test_experiments_page(dashboard_env):
+    at = _run("pages/5_Experiments.py")
+    assert any("Model versions" in s.value for s in at.subheader)
+    assert len(at.dataframe) >= 2

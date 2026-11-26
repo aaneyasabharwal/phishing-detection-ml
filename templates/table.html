@@ -1,21 +1,21 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <title>Data Table</title>
+    <meta charset="utf-8">
+    <title>Phishing predictions</title>
     <style>
-        table {
-            border-collapse: collapse;
-            width: 100%;
-        }
-        th, td {
-            border: 1px solid black;
-            padding: 8px;
-            text-align: left;
-        }
+        body { font-family: system-ui, "Segoe UI", sans-serif; background: #0b1424; color: #e6ecf5; margin: 2rem; }
+        h2 { font-weight: 600; margin-bottom: .25rem; }
+        p { color: #9fb0c8; margin-top: 0; }
+        table { border-collapse: collapse; width: 100%; font-size: 13px; }
+        th, td { border-bottom: 1px solid #22314a; padding: 6px 8px; text-align: left; }
+        th { position: sticky; top: 0; background: #111c2e; color: #9fb0c8; font-weight: 600; }
+        tr:hover td { background: #16233a; }
     </style>
 </head>
 <body>
-    <h2>Predicted Data</h2>
+    <h2>Predicted data</h2>
+    <p>Model version {{ model_version }}. Probabilities are calibrated probabilities of phishing.</p>
     {{ table | safe }}
 </body>
 </html>

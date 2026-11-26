@@ -235,6 +235,7 @@ def run_training(
         "base_model": best.best_estimator,
         "background": background.reset_index(drop=True),
         "shap_global": shap_global,
+        "reference_profile": data.reference_profile,
         "metadata": metadata,
     }
     version = store.save_candidate(bundle, {
@@ -243,6 +244,7 @@ def run_training(
         "cv_f1": round(best.cv_mean["f1"], 4), "trigger": trigger,
         "data_sha256": data.clean_sha256,
     })
+    write_json(store.version_dir(version) / "reference_profile.json", data.reference_profile)
     store.record_decision(version, decision)
     promoted = False
     if decision.approved and promote:
@@ -277,6 +279,9 @@ def run_training(
         from networksecurity.components.explainability import write_global_reports
 
         report_paths.update(write_global_reports(shap_global, settings.reports_dir))
+        from networksecurity.pipeline.data_pipeline import data_quality_report, write_data_quality
+
+        write_data_quality(data_quality_report(data, params), settings.reports_dir)
 
     tracking.setup_mlflow(settings)
     tags = {"model_version": version, "trigger": trigger, "data_sha256": data.clean_sha256,
